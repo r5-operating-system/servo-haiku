@@ -35,6 +35,11 @@ fn main() {
             }
         };
         let version = version.unwrap_or_else(|| panic!("{crate_name} is not in Cargo.lock"));
+        // mozjs_sys 153.8.0-0 is SpiderMonkey 153.8.0, crate revision 0.
+        let version = match crate_name {
+            "mozjs_sys" => version.split('-').next().unwrap_or(&version).to_owned(),
+            _ => version,
+        };
         println!("cargo:rustc-env={env}={version}");
     }
 }
