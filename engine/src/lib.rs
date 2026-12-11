@@ -336,6 +336,8 @@ const R5_EV_DIALOG: i32 = 16;
 const R5_EV_CONSOLE: i32 = 18;
 const R5_EV_EXTERNAL: i32 = 19;
 const R5_EV_DOWNLOAD: i32 = 20;
+// Since r5servo 0.9.0-1.
+const R5_EV_TOOLTIP: i32 = 21;
 
 const OK: i32 = 0;
 const NO_INIT: i32 = -1;
@@ -462,6 +464,8 @@ struct Engine {
     // None for an engine Servo made for a page until Aomi takes it over.
     callback: std::cell::Cell<Option<Callback>>,
     callback_ctx: std::cell::Cell<*mut std::ffi::c_void>,
+    // The page's tooltip that is shown (R5_EV_TOOLTIP), so its end is known.
+    tooltip: std::cell::Cell<Option<servo::EmbedderControlId>>,
 }
 
 struct Bridge {
@@ -688,6 +692,13 @@ impl WebViewDelegate for Bridge {
         // dropped, so a late answer from the still open menu does nothing.
         let engine = engine_ptr(self);
         if engine.is_null() {
+            return;
+        }
+        // The pointer left the element whose tooltip is shown.
+        let tooltip_ended = unsafe { (*engine).tooltip.get() } == Some(control_id);
+        if tooltip_ended {
+            unsafe { (*engine).tooltip.set(None) };
+            emit(engine, Ev::new(R5_EV_TOOLTIP));
             return;
         }
         let removed = {
@@ -964,6 +975,14 @@ impl WebViewDelegate for Bridge {
                 event.c = position.min.y;
                 event.text = lines.join("\n");
                 event.current = set_pending(engine, Pending::Menu(menu));
+                emit(engine, event);
+            }
+            EmbedderControl::Tooltip(tooltip) => {
+                // An element's title, shown while the pointer rests on it.
+                // An empty text hides the tooltip again.
+                unsafe { (*engine).tooltip.set(Some(tooltip.id)) };
+                let mut event = Ev::new(R5_EV_TOOLTIP);
+                event.text = tooltip.text.replace('\0', "");
                 emit(engine, event);
             }
             other => drop(other),
@@ -1502,6 +1521,7 @@ fn make_engine(
         }),
         callback: std::cell::Cell::new(callback),
         callback_ctx: std::cell::Cell::new(callback_ctx),
+        tooltip: std::cell::Cell::new(None),
     }));
     let id = NEXT_ENGINE_ID.fetch_add(1, Ordering::Relaxed);
     bridge.id.store(id, Ordering::Relaxed);
@@ -2437,6 +2457,19 @@ pub extern "C" fn r5_servo_history(
         return BAD_VALUE;
     };
     write_buf(item, buffer, length)
+}
+
+/// The version of a part of the engine this library was built with:
+/// 0 Servo, 1 SpiderMonkey (mozjs_sys), 2 WebRender. Since r5servo 0.9.0-1.
+#[no_mangle]
+pub extern "C" fn r5_servo_engine_version(part: i32, buffer: *mut u8, length: i32) -> i32 {
+    let text = match part {
+        0 => env!("R5_VERSION_SERVO"),
+        1 => env!("R5_VERSION_SPIDERMONKEY"),
+        2 => env!("R5_VERSION_WEBRENDER"),
+        _ => return BAD_VALUE,
+    };
+    write_buf(text, buffer, length)
 }
 
 #[no_mangle]

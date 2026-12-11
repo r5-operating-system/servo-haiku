@@ -34,7 +34,7 @@ PKG = os.environ.get("HAIKU_PACKAGE") or (
 STRIP = Path(CROSS) / "bin/x86_64-unknown-haiku-strip" if CROSS else None
 SO_SRC = WORK / "r5servo-out" / "libr5servo.so"
 
-VERSION = "0.8.0-7"
+VERSION = "0.9.0-1"
 PKG_NAME = f"r5servo-{VERSION}-x86_64.hpkg"
 SOURCE = "https://github.com/r5-operating-system/servo-haiku"
 
@@ -42,7 +42,7 @@ PACKAGE_INFO = f"""name\t\t\tr5servo
 version\t\t\t{VERSION}
 architecture\t\tx86_64
 summary\t\t\t"Servo web engine shared library for Haiku"
-description\t\t"Servo 0.8.0 and SpiderMonkey 153 built as libr5servo.so, with BServoView, from {SOURCE}."
+description\t\t"Servo 0.9.0 and SpiderMonkey 153 built as libr5servo.so, with BServoView, from {SOURCE}."
 packager\t\t"R5OS Contributors"
 vendor\t\t\t"R5OS"
 licenses {{
@@ -56,9 +56,9 @@ copyrights {{
 \t"Mozilla Foundation"
 }}
 provides {{
-\tr5servo = 0.8.0
-\tlib:libr5servo = 0.8.0
-\tdevel:libr5servo = 0.8.0
+\tr5servo = 0.9.0
+\tlib:libr5servo = 0.9.0
+\tdevel:libr5servo = 0.9.0
 }}
 requires {{
 \thaiku
@@ -70,7 +70,7 @@ requires {{
 
 SOURCE_OFFER = f"""Source code of libr5servo.so (r5servo {VERSION})
 
-libr5servo.so contains Servo 0.8.0, SpiderMonkey 153 (mozjs_sys 153.6.0-1) and
+libr5servo.so contains Servo 0.9.0, SpiderMonkey 153 (mozjs_sys 153.8.0-0) and
 other files under the Mozilla Public License 2.0, built with changes for Haiku.
 The source code of all of it, in the form this library was built from, is
 available at no charge:
