@@ -243,6 +243,12 @@ enum {
 	R5_SERVO_PART_WEBRENDER		= 2
 };
 status_t	r5_servo_engine_version(int32 part, char* buffer, int32 length);
+
+// Since 0.9.0-1. r5_servo_wheel() with the keys held (R5_SERVO_MOD_*): with
+// Shift alone a vertical turn scrolls sideways. r5_servo_input_message()
+// uses it.
+status_t	r5_servo_wheel_modifiers(r5_servo* engine, float x, float y,
+	float dx, float dy, float pixels_per_notch, uint32 modifiers);
 }
 
 

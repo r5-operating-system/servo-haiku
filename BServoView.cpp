@@ -591,7 +591,12 @@ r5_servo_input_message(r5_servo* engine, const BMessage* message, float x,
 			message->FindFloat("be:wheel_delta_y", &dy);
 			// Three lines of the plain font per notch.
 			float notch = ceilf(be_plain_font->Size() * 4.0f);
-			return r5_servo_wheel(engine, where.x, where.y, dx, dy, notch);
+			// The keys held now, unless the message says (Shift turns a
+			// vertical turn sideways).
+			uint32 keys = (uint32)message->GetInt32("modifiers",
+				(int32)modifiers());
+			return r5_servo_wheel_modifiers(engine, where.x, where.y, dx, dy,
+				notch, servo_modifiers(keys));
 		}
 		case B_KEY_DOWN:
 		case B_UNMAPPED_KEY_DOWN:
