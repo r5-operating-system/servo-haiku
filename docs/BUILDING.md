@@ -53,10 +53,10 @@ HAIKU=~/haiku ./pack-r5servo.py
 
 The build script:
 
-1. writes `$WORK/bindgen-clang-args.txt`: the Haiku C++ and system header directories of the cross toolchain, for bindgen's host libclang (`patches/mozjs_sys-153.6.0-1-haiku.patch` reads it through `R5_BINDGEN_CLANG_ARGS_FILE`);
-2. downloads the eight patched crates from `static.crates.io` at their pinned versions and applies `patches/` (`patch -p1`); a tree that is already there is kept, so SpiderMonkey is not rebuilt;
+1. writes `$WORK/bindgen-clang-args.txt`: the Haiku C++ and system header directories of the cross toolchain, for bindgen's host libclang (`patches/mozjs_sys-153.8.0-0-haiku.patch` reads it through `R5_BINDGEN_CLANG_ARGS_FILE`);
+2. downloads the eight patched crates from `static.crates.io` at their pinned versions and applies `patches/` (`patch -p1`); a tree that is already there with the same crate version and patch (its `.r5-patched` file) is kept, so SpiderMonkey is not rebuilt, and any other tree is unpacked again;
 3. copies `engine/` to `$WORK/r5servo-engine` with the `[patch]` paths pointing at those trees, and writes its `.cargo/config.toml` (target `x86_64-unknown-haiku`, the cross compiler as linker);
-4. runs `cargo fetch --locked`, then `cargo build --locked -Zbuild-std=std,panic_unwind,panic_abort --release --target x86_64-unknown-haiku`: exactly the versions in `engine/Cargo.lock`;
+4. with `R5_SERVO_UPDATE_LOCK=1` (once, after a Servo version change in `engine/Cargo.toml`) runs `cargo update --workspace` and writes the new lock file back to `engine/Cargo.lock`, to be committed; then runs `cargo fetch --locked`, then `cargo build --locked -Zbuild-std=std,panic_unwind,panic_abort --release --target x86_64-unknown-haiku`: exactly the versions in `engine/Cargo.lock`;
 5. links `libr5servo.so` with the cross g++ from the staticlib and `BServoView.cpp` (`--whole-archive`, `--allow-multiple-definition` for two copies of lz4; NEEDED: `libbe`, `libtracker`, `libstdc++`, `libz`, `libbsd`, `libnetwork`, `libroot`, `libgcc_s`), and `r5-servo-test` against it.
 
 The products are in `$WORK/r5servo-out`. `libr5servo.so` is about 630 MB before `strip --strip-unneeded` and about 140 MB after; `pack-r5servo.py` strips it.
@@ -72,7 +72,7 @@ It prints the size and sha256.
 
 ## Environment the build sets
 
-`RUSTC_BOOTSTRAP=1` (for `-Zbuild-std`), `MOZJS_FROM_SOURCE=1`, `PKG_CONFIG_ALLOW_CROSS=1`, `HOST_CC=/usr/bin/gcc` and `HOST_CXX=/usr/bin/g++` (the cross compiler is not the host compiler), `ZSTD_SYS_NO_HIDE_SYMBOLS=1` (`libbe.so` needs the public zstd symbols), and `CPPFLAGS`/`CFLAGS_x86_64_unknown_haiku` with the zlib header of `libz-sys` 1.1.33: SpiderMonkey's system wrapper does `include_next <zlib.h>`, and the Haiku sysroot has `libz.so` without the header.
+`RUSTC_BOOTSTRAP=1` (for `-Zbuild-std`), `MOZJS_FROM_SOURCE=1`, `PKG_CONFIG_ALLOW_CROSS=1`, `HOST_CC=/usr/bin/gcc` and `HOST_CXX=/usr/bin/g++` (the cross compiler is not the host compiler), `ZSTD_SYS_NO_HIDE_SYMBOLS=1` (`libbe.so` needs the public zstd symbols), and `CPPFLAGS`/`CFLAGS_x86_64_unknown_haiku` with the zlib header of the `libz-sys` that `engine/Cargo.lock` names: SpiderMonkey's system wrapper does `include_next <zlib.h>`, and the Haiku sysroot has `libz.so` without the header.
 
 ## Same library as R5
 

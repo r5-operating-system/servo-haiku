@@ -15,7 +15,10 @@ name = "r5servo"
 crate-type = ["staticlib"]
 
 [dependencies]
-servo = { version = "=0.8.0", default-features = false, features = ["js_jit", "bundled"] }
+# Since Servo 0.9.0 the embedder picks the TLS crypto provider and the text
+# shaper. aws-lc-rs is the provider 0.8.0 always used; without one the first
+# HTTPS connection panics. HarfRust (Rust) is Servo's default shaper.
+servo = { version = "=0.9.0", default-features = false, features = ["js_jit", "bundled", "aws-lc-rs", "harfrust"] }
 dpi = "0.1"
 log = "0.4"
 raw-window-handle = "0.6"

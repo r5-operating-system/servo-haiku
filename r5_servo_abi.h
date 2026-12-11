@@ -38,7 +38,10 @@ enum {
 	// (by its ending); text is the address without a sign-in, for display.
 	R5_EV_CONSOLE			= 18,
 	R5_EV_EXTERNAL			= 19,
-	R5_EV_DOWNLOAD			= 20
+	R5_EV_DOWNLOAD			= 20,
+	// Since 0.9.0-1. TOOLTIP: text is the title of the element the pointer
+	// rests on, to show as a tooltip; an empty text hides it again.
+	R5_EV_TOOLTIP			= 21
 };
 
 
@@ -230,6 +233,16 @@ status_t	r5_servo_set_scale(r5_servo* engine, float scale);
 // R5_EV_DIALOG kind 4 (since 0.8.0-7): "leave this page?" for a page with a
 // beforeunload handler. Answer it with r5_servo_control_answer(): accept
 // leaves, 0 stays.
+
+// Since 0.9.0-1. The version of a part of the engine this library was built
+// with, as text: R5_SERVO_PART_SERVO, _SPIDERMONKEY or _WEBRENDER, cut to fit
+// the buffer. Another part or a buffer under 2 bytes gives a value below 0.
+enum {
+	R5_SERVO_PART_SERVO			= 0,
+	R5_SERVO_PART_SPIDERMONKEY	= 1,
+	R5_SERVO_PART_WEBRENDER		= 2
+};
+status_t	r5_servo_engine_version(int32 part, char* buffer, int32 length);
 }
 
 
