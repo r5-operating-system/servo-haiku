@@ -1743,7 +1743,8 @@ pub extern "C" fn r5_servo_mouse_buttons(engine: *mut Engine, x: f32, y: f32, bu
 }
 
 /// The wheel turned at (x, y). dx and dy are Haiku's wheel deltas (one notch
-/// is 1.0, positive is down or right); pixels_per_notch scales them.
+/// is 1.0, positive is down or right); pixels_per_notch scales them. No keys
+/// held: r5_servo_wheel_modifiers() passes them.
 #[no_mangle]
 pub extern "C" fn r5_servo_wheel(
     engine: *mut Engine,
@@ -1753,6 +1754,39 @@ pub extern "C" fn r5_servo_wheel(
     dy: f32,
     pixels_per_notch: f32,
 ) -> i32 {
+    wheel(engine, x, y, dx, dy, pixels_per_notch, Modifiers::empty())
+}
+
+// R5_SERVO_MOD_* to Servo's modifiers (r5_servo_key, r5_servo_wheel_modifiers).
+fn servo_mods(modifiers: u32) -> Modifiers {
+    let mut mods = Modifiers::empty();
+    if modifiers & 1 != 0 {
+        mods |= Modifiers::SHIFT;
+    }
+    if modifiers & 2 != 0 {
+        mods |= Modifiers::CONTROL;
+    }
+    if modifiers & 4 != 0 {
+        mods |= Modifiers::ALT;
+    }
+    if modifiers & 8 != 0 {
+        mods |= Modifiers::META;
+    }
+    mods
+}
+
+// Since Servo 0.9 the wheel event carries the keys held: with Shift alone a
+// vertical turn scrolls sideways, as in other browsers (embedder_traits
+// input_events.rs, WheelEvent::new).
+fn wheel(
+    engine: *mut Engine,
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+    pixels_per_notch: f32,
+    modifiers: Modifiers,
+) -> i32 {
     let delta = WheelDelta {
         // Haiku: positive is down or right. Servo: positive scrolls the view
         // up or left (embedder_traits input_events.rs, WheelDelta).
@@ -1761,7 +1795,10 @@ pub extern "C" fn r5_servo_wheel(
         z: 0.0,
         mode: WheelMode::DeltaPixel,
     };
-    send_input(engine, InputEvent::Wheel(WheelEvent::new(delta, webview_point(x, y))))
+    send_input(
+        engine,
+        InputEvent::Wheel(WheelEvent::new(delta, webview_point(x, y), modifiers)),
+    )
 }
 
 // Matches R5_SERVO_KEY_* in r5_servo_abi.h.
@@ -1824,19 +1861,7 @@ pub extern "C" fn r5_servo_key(
         }
         Key::Character(raw.to_string())
     };
-    let mut mods = Modifiers::empty();
-    if modifiers & 1 != 0 {
-        mods |= Modifiers::SHIFT;
-    }
-    if modifiers & 2 != 0 {
-        mods |= Modifiers::CONTROL;
-    }
-    if modifiers & 4 != 0 {
-        mods |= Modifiers::ALT;
-    }
-    if modifiers & 8 != 0 {
-        mods |= Modifiers::META;
-    }
+    let mods = servo_mods(modifiers);
     let mut event = KeyboardEvent::from_state_and_key(
         if down != 0 { KeyState::Down } else { KeyState::Up },
         key,
@@ -2470,6 +2495,21 @@ pub extern "C" fn r5_servo_engine_version(part: i32, buffer: *mut u8, length: i3
         _ => return BAD_VALUE,
     };
     write_buf(text, buffer, length)
+}
+
+/// r5_servo_wheel() with the keys held (R5_SERVO_MOD_*, as r5_servo_key()).
+/// Since r5servo 0.9.0-1.
+#[no_mangle]
+pub extern "C" fn r5_servo_wheel_modifiers(
+    engine: *mut Engine,
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+    pixels_per_notch: f32,
+    modifiers: u32,
+) -> i32 {
+    wheel(engine, x, y, dx, dy, pixels_per_notch, servo_mods(modifiers))
 }
 
 #[no_mangle]
