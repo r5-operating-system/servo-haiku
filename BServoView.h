@@ -4,7 +4,7 @@
  *
  * Servo's page view for any program: link libr5servo.so. The calls and the
  * message codes match the numbers in distro/apps/aomi/WebContentView.h.
- * What Servo 0.8.0 cannot do returns B_NOT_SUPPORTED. R5Book: servo-view.html.
+ * What Servo 0.9.0 cannot do returns B_NOT_SUPPORTED. R5Book: servo-view.html.
  *
  * The r5servo package installs:
  *   header  -> /boot/system/develop/headers/r5/BServoView.h

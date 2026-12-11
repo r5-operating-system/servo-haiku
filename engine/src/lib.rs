@@ -336,6 +336,8 @@ const R5_EV_DIALOG: i32 = 16;
 const R5_EV_CONSOLE: i32 = 18;
 const R5_EV_EXTERNAL: i32 = 19;
 const R5_EV_DOWNLOAD: i32 = 20;
+// Since r5servo 0.9.0-1.
+const R5_EV_TOOLTIP: i32 = 21;
 
 const OK: i32 = 0;
 const NO_INIT: i32 = -1;
@@ -462,6 +464,8 @@ struct Engine {
     // None for an engine Servo made for a page until Aomi takes it over.
     callback: std::cell::Cell<Option<Callback>>,
     callback_ctx: std::cell::Cell<*mut std::ffi::c_void>,
+    // The page's tooltip that is shown (R5_EV_TOOLTIP), so its end is known.
+    tooltip: std::cell::Cell<Option<servo::EmbedderControlId>>,
 }
 
 struct Bridge {
@@ -688,6 +692,13 @@ impl WebViewDelegate for Bridge {
         // dropped, so a late answer from the still open menu does nothing.
         let engine = engine_ptr(self);
         if engine.is_null() {
+            return;
+        }
+        // The pointer left the element whose tooltip is shown.
+        let tooltip_ended = unsafe { (*engine).tooltip.get() } == Some(control_id);
+        if tooltip_ended {
+            unsafe { (*engine).tooltip.set(None) };
+            emit(engine, Ev::new(R5_EV_TOOLTIP));
             return;
         }
         let removed = {
@@ -964,6 +975,14 @@ impl WebViewDelegate for Bridge {
                 event.c = position.min.y;
                 event.text = lines.join("\n");
                 event.current = set_pending(engine, Pending::Menu(menu));
+                emit(engine, event);
+            }
+            EmbedderControl::Tooltip(tooltip) => {
+                // An element's title, shown while the pointer rests on it.
+                // An empty text hides the tooltip again.
+                unsafe { (*engine).tooltip.set(Some(tooltip.id)) };
+                let mut event = Ev::new(R5_EV_TOOLTIP);
+                event.text = tooltip.text.replace('\0', "");
                 emit(engine, event);
             }
             other => drop(other),
@@ -1502,6 +1521,7 @@ fn make_engine(
         }),
         callback: std::cell::Cell::new(callback),
         callback_ctx: std::cell::Cell::new(callback_ctx),
+        tooltip: std::cell::Cell::new(None),
     }));
     let id = NEXT_ENGINE_ID.fetch_add(1, Ordering::Relaxed);
     bridge.id.store(id, Ordering::Relaxed);
@@ -1723,7 +1743,8 @@ pub extern "C" fn r5_servo_mouse_buttons(engine: *mut Engine, x: f32, y: f32, bu
 }
 
 /// The wheel turned at (x, y). dx and dy are Haiku's wheel deltas (one notch
-/// is 1.0, positive is down or right); pixels_per_notch scales them.
+/// is 1.0, positive is down or right); pixels_per_notch scales them. No keys
+/// held: r5_servo_wheel_modifiers() passes them.
 #[no_mangle]
 pub extern "C" fn r5_servo_wheel(
     engine: *mut Engine,
@@ -1733,6 +1754,39 @@ pub extern "C" fn r5_servo_wheel(
     dy: f32,
     pixels_per_notch: f32,
 ) -> i32 {
+    wheel(engine, x, y, dx, dy, pixels_per_notch, Modifiers::empty())
+}
+
+// R5_SERVO_MOD_* to Servo's modifiers (r5_servo_key, r5_servo_wheel_modifiers).
+fn servo_mods(modifiers: u32) -> Modifiers {
+    let mut mods = Modifiers::empty();
+    if modifiers & 1 != 0 {
+        mods |= Modifiers::SHIFT;
+    }
+    if modifiers & 2 != 0 {
+        mods |= Modifiers::CONTROL;
+    }
+    if modifiers & 4 != 0 {
+        mods |= Modifiers::ALT;
+    }
+    if modifiers & 8 != 0 {
+        mods |= Modifiers::META;
+    }
+    mods
+}
+
+// Since Servo 0.9 the wheel event carries the keys held: with Shift alone a
+// vertical turn scrolls sideways, as in other browsers (embedder_traits
+// input_events.rs, WheelEvent::new).
+fn wheel(
+    engine: *mut Engine,
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+    pixels_per_notch: f32,
+    modifiers: Modifiers,
+) -> i32 {
     let delta = WheelDelta {
         // Haiku: positive is down or right. Servo: positive scrolls the view
         // up or left (embedder_traits input_events.rs, WheelDelta).
@@ -1741,7 +1795,10 @@ pub extern "C" fn r5_servo_wheel(
         z: 0.0,
         mode: WheelMode::DeltaPixel,
     };
-    send_input(engine, InputEvent::Wheel(WheelEvent::new(delta, webview_point(x, y))))
+    send_input(
+        engine,
+        InputEvent::Wheel(WheelEvent::new(delta, webview_point(x, y), modifiers)),
+    )
 }
 
 // Matches R5_SERVO_KEY_* in r5_servo_abi.h.
@@ -1804,19 +1861,7 @@ pub extern "C" fn r5_servo_key(
         }
         Key::Character(raw.to_string())
     };
-    let mut mods = Modifiers::empty();
-    if modifiers & 1 != 0 {
-        mods |= Modifiers::SHIFT;
-    }
-    if modifiers & 2 != 0 {
-        mods |= Modifiers::CONTROL;
-    }
-    if modifiers & 4 != 0 {
-        mods |= Modifiers::ALT;
-    }
-    if modifiers & 8 != 0 {
-        mods |= Modifiers::META;
-    }
+    let mods = servo_mods(modifiers);
     let mut event = KeyboardEvent::from_state_and_key(
         if down != 0 { KeyState::Down } else { KeyState::Up },
         key,
@@ -2437,6 +2482,34 @@ pub extern "C" fn r5_servo_history(
         return BAD_VALUE;
     };
     write_buf(item, buffer, length)
+}
+
+/// The version of a part of the engine this library was built with:
+/// 0 Servo, 1 SpiderMonkey (mozjs_sys), 2 WebRender. Since r5servo 0.9.0-1.
+#[no_mangle]
+pub extern "C" fn r5_servo_engine_version(part: i32, buffer: *mut u8, length: i32) -> i32 {
+    let text = match part {
+        0 => env!("R5_VERSION_SERVO"),
+        1 => env!("R5_VERSION_SPIDERMONKEY"),
+        2 => env!("R5_VERSION_WEBRENDER"),
+        _ => return BAD_VALUE,
+    };
+    write_buf(text, buffer, length)
+}
+
+/// r5_servo_wheel() with the keys held (R5_SERVO_MOD_*, as r5_servo_key()).
+/// Since r5servo 0.9.0-1.
+#[no_mangle]
+pub extern "C" fn r5_servo_wheel_modifiers(
+    engine: *mut Engine,
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+    pixels_per_notch: f32,
+    modifiers: u32,
+) -> i32 {
+    wheel(engine, x, y, dx, dy, pixels_per_notch, servo_mods(modifiers))
 }
 
 #[no_mangle]

@@ -79,27 +79,27 @@ Rebuilding Rust or SpiderMonkey from nothing, only when those trees are gone: `S
 | Piece | Pin |
 |---|---|
 | Rust | 1.99.1, `cargo +1.99.1 build -Zbuild-std=std,panic_unwind,panic_abort --target x86_64-unknown-haiku` |
-| Servo | crates.io `servo` 0.8.0, default features off, `js_jit` and `bundled` on |
-| SpiderMonkey | `mozjs_sys` 153.6.0-1, built from source (`MOZJS_FROM_SOURCE=1`) |
+| Servo | crates.io `servo` 0.9.0, default features off, `js_jit`, `bundled`, `aws-lc-rs` (TLS crypto provider) and `harfrust` (text shaper) on |
+| SpiderMonkey | `mozjs_sys` 153.8.0-0, built from source (`MOZJS_FROM_SOURCE=1`) |
 | surfman | 0.14.0, patched tree |
 | ipc-channel | 0.23.1, patched tree |
 | gaol | 0.2.1, patched tree |
-| servo-fonts / servo-fonts-traits / servo-script | 0.8.0, patched trees |
+| servo-fonts / servo-fonts-traits / servo-script / servo-net | 0.9.0, patched trees |
 | freetype-sys | 0.23.0, feature `bundled` |
 
-SpiderMonkey's `include_next <zlib.h>` needs the vendored header from `libz-sys-1.1.33` under `CARGO_HOME`. The script exports that include path. The Haiku sysroot has `libz.so` and no header.
+SpiderMonkey's `include_next <zlib.h>` needs the vendored header of `libz-sys` under `CARGO_HOME`, in the version `engine/Cargo.lock` names. The script exports that include path. The Haiku sysroot has `libz.so` and no header.
 
 ## Patches, and why
 
 Each file in `distro/servo/patches/` applies with `patch -p1` on the unpacked crates.io tarball of the pinned version. `distro/servo/patches/WHY` is one line per file. The script fetches `https://static.crates.io/crates/<crate>/<crate>-<version>.crate` when the tree is missing.
 
-- **mozjs_sys 153.6.0-1.** SpiderMonkey's configure does not know Haiku, a few POSIX files need it, and bindgen's host libclang must be pointed at the Haiku C++ headers (`R5_BINDGEN_CLANG_ARGS_FILE`).
+- **mozjs_sys 153.8.0-0.** SpiderMonkey's configure does not know Haiku, a few POSIX files need it, and bindgen's host libclang must be pointed at the Haiku C++ headers (`R5_BINDGEN_CLANG_ARGS_FILE`).
 - **surfman 0.14.0.** Haiku EGL is Mesa's surfaceless platform. The only config is 8/8/8/8 and it has no 24-bit depth or 8-bit stencil, so the context request drops those two. `LIBGL_ALWAYS_SOFTWARE` is left set, so `GALLIUM_DRIVER=zink` reaches Lavapipe. The hardware adapter is the low-power one, so a single GPU is not asked for `DRI_PRIME=1`. There is no native window; the widget's size becomes a pbuffer.
 - **ipc-channel 0.23.1.** Haiku has no `memfd`. The in-process backend is the one Android uses.
 - **gaol 0.2.1.** Haiku has no sandbox. A profile cannot be built; the child is not jailed.
-- **servo-fonts 0.8.0.** Haiku is not in the Linux font list. The build uses the bundled FreeType the Android target already uses, so it does not look for a host `freetype` pkg-config file.
-- **servo-fonts-traits 0.8.0.** The font-file identifier is the Unix path code, and Haiku was not in that cfg.
-- **servo-script 0.8.0.** `navigator.platform` has no Haiku string, so the script crate did not build for that target.
+- **servo-fonts 0.9.0.** Haiku is not in the Linux font list. The build uses the bundled FreeType the Android target already uses, so it does not look for a host `freetype` pkg-config file.
+- **servo-fonts-traits 0.9.0.** The font-file identifier is the Unix path code, and Haiku was not in that cfg.
+- **servo-script 0.9.0.** `navigator.platform` has no Haiku string, so the script crate did not build for that target.
 
 `HOST_CC` stays the Linux gcc; the cross compiler is not the host compiler.
 
@@ -108,6 +108,8 @@ The shared library is Haiku g++ around the Rust staticlib, with `--whole-archive
 The first document has to be the web view's initial URL. Creating the engine on `about:blank` and then calling `load()` drops the real document. `LoadURL` from the application thread locks the window before it reads the size.
 
 Destroying the GL context aborts in `eglDestroyImageKHR`. Since 0.8.0-3, `r5_servo_destroy()` frees the engine and its frame and puts the context in a pool; the next tab reuses it, so closing tabs no longer leaks. Since 0.8.0-4 the tabs of one window share one context (`r5_servo_create_sharing()`): Servo keeps one painter, with its own WebRender, worker threads and compiled shaders, per rendering context, so a tab with a context of its own compiled every shader again (minutes on Lavapipe). Only one tab per window is visible (`r5_servo_set_visible()`), and a hidden tab is not read back. A context goes back to the pool when the last tab that uses it is destroyed. A new window still starts its own painter. Since 0.8.0-5 no user name or password leaves the library in an address, a history entry, an event or a log line (`shown_url()`, `shown_text()`); a select list, file chooser or context menu the page closed itself no longer takes a late answer (`hide_embedder_control`); a crashed page stops the tab's progress and logs the reason (`notify_crashed`, Servo shows its own crash page). With `R5_SERVO_DEBUG` set the library logs engines, visibility and the first frames (tests only). The build runs `cargo --locked` with the `Cargo.lock` in git. Since 0.8.0-7 a page's console lines reach the program (`R5_EV_CONSOLE`), a page with a beforeunload handler asks before it is left (`R5_EV_DIALOG` kind 4, `Pending::Unload`), a navigation to an address that is not a web page (`mailto:`, `tel:`) or to a file Servo has no viewer for (by its ending: archives, packages, PDF, office files, audio and video) is refused and reported (`R5_EV_EXTERNAL`, `R5_EV_DOWNLOAD`) so the program hands it on, and `r5_servo_set_theme()` and `r5_servo_set_scale()` pass R5's light or dark mode and font scale to the page (`notify_theme_change()`, `set_hidpi_scale_factor()`). Every page gets a stand-in for `Element.animate()` (`ANIMATE_FALLBACK`, a user script through `UserContentManager`) while Servo's Web Animations API is a skeleton behind an off preference: a Svelte 5 component with a transition waits for a finish event that never came. DPG Media's cookie wall on tweakers.net uses one; with the stand-in its question still did not appear in QEMU, so a second cause remains.
+
+0.9.0-1 is Servo 0.9.0 (SpiderMonkey `mozjs_sys` 153.8.0-0, Stylo 0.25.0, WebRender 0.70.1). Since 0.9.0 the embedder chooses the TLS crypto provider and the text shaper: `aws-lc-rs` keeps the provider 0.8.0 always used (without one the first HTTPS connection panics), and `harfrust` is Servo's default shaper, a Rust port of HarfBuzz, so the C library HarfBuzz is no longer in the library. Rust stays 1.99.1 and surfman, ipc-channel and gaol keep their versions and patches; the mozjs_sys, servo-fonts-traits, servo-script and servo-net patches apply to the new versions unchanged, and two context lines of the servo-fonts patch were redone. A page's tooltip (an element's `title`) reaches the program as `R5_EV_TOOLTIP`, and BServoView shows it with `BView::SetToolTip()`. `r5_servo_engine_version()` gives the versions of Servo, SpiderMonkey and WebRender, which `engine/build.rs` reads from `Cargo.lock`, so a program does not write them down. Servo 0.9's wheel event carries the keys held (with Shift alone a vertical turn scrolls sideways): `r5_servo_wheel_modifiers()` passes them, and BServoView uses it; `r5_servo_wheel()` stays and sends no keys.
 
 Since 0.8.0-3 Servo is driven by its own wake-ups: `r5_servo_set_waker()` before the first `r5_servo_create()`, then `r5_servo_pump()` and `r5_servo_paint()` on the window thread when woken. Servo allows one instance per process (`servo_config`'s options are a `OnceLock`), and its objects must stay on the thread that built them, so all Servo calls of a process run on one thread (Aomi's `ServoEngine` looper) and every normal window shares that Servo; a private window is its own process. Mouse, wheel and keys go in through `r5_servo_mouse_move()`, `r5_servo_mouse_buttons()`, `r5_servo_wheel()` and `r5_servo_key()`. A normal window passes `AOMI_PROFILE_DIR` (Servo keeps cookies, HSTS and logins there); a private window passes none, so Servo keeps them in memory only.
 

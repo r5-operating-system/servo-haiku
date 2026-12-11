@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 R5OS Contributors
 # SPDX-License-Identifier: MIT
 #
-# Build libr5servo.so (Servo 0.8.0 with BServoView) and r5-servo-test for
+# Build libr5servo.so (Servo 0.9.0 with BServoView) and r5-servo-test for
 # x86_64 Haiku, on a Linux build host with a Haiku cross toolchain.
 # docs/BUILDING.md has the requirements and every variable.
 #
@@ -23,7 +23,12 @@
 #   EXTRA_PATH         put in front of PATH (for example a pkg-config, or
 #                      rustup's cargo and rustc when CARGO_HOME has no bin/).
 #   SERVO_REFRESH_PATCHES=1  unpack and patch the crates again (this rebuilds
-#                      SpiderMonkey).
+#                      SpiderMonkey). A crate whose version or patch changed
+#                      is unpacked again without it.
+#   R5_SERVO_UPDATE_LOCK=1  after a Servo version change: let cargo update
+#                      engine/Cargo.lock for the new engine/Cargo.toml (only
+#                      what the change needs), write it back into this
+#                      repository, then build with it. Commit that file.
 set -eu
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -105,7 +110,7 @@ export R5_SERVO_CXX="$CXX"
 export R5_SERVO_VIEW="$REPO"
 
 # bindgen runs the host libclang. These are the Haiku C++ and system headers
-# it must see (patches/mozjs_sys-153.6.0-1-haiku.patch reads the file). The
+# it must see (patches/mozjs_sys-153.8.0-0-haiku.patch reads the file). The
 # file is rewritten only when its content changes.
 gccver="$("$CXX" -dumpversion)"
 headers="$SYSROOT/boot/system/develop/headers"
@@ -142,14 +147,17 @@ else
 fi
 
 # A patched tree: the pinned crates.io tarball plus one file from patches/.
-# An existing tree is left in place, so SpiderMonkey is not built again.
+# An existing tree of the same crate version and patch is left in place, so
+# SpiderMonkey is not built again; .r5-patched records which one it is.
 fetch_crate() {
 	dir="$1"
 	crate="$2"
 	version="$3"
 	patch="$4"
 	dest="$WORK/$dir"
+	stamp="$crate $version $patch $(sha256sum "$PATCHES/$patch" 2>/dev/null | cut -d' ' -f1)"
 	if [ -f "$dest/Cargo.toml" ] \
+		&& [ "$(cat "$dest/.r5-patched" 2>/dev/null)" = "$stamp" ] \
 		&& [ "${SERVO_REFRESH_PATCHES:-${R5_SERVO_REFRESH_PATCHES:-0}}" != 1 ]; then
 		return 0
 	fi
@@ -164,19 +172,20 @@ fetch_crate() {
 	tar -xzf "$tmp/crate.tar.gz" -C "$tmp"
 	unpacked="$tmp/${crate}-${version}"
 	patch -p1 --forward --batch -d "$unpacked" -i "$PATCHES/$patch"
+	echo "$stamp" > "$unpacked/.r5-patched"
 	rm -rf "$dest"
 	mv "$unpacked" "$dest"
 	rm -rf "$tmp"
 }
 
-fetch_crate mozjs-sys mozjs_sys 153.6.0-1 mozjs_sys-153.6.0-1-haiku.patch
+fetch_crate mozjs-sys mozjs_sys 153.8.0-0 mozjs_sys-153.8.0-0-haiku.patch
 fetch_crate surfman surfman 0.14.0 surfman-0.14.0-haiku-egl.patch
 fetch_crate ipc-channel ipc-channel 0.23.1 ipc-channel-0.23.1-haiku-inprocess.patch
 fetch_crate gaol gaol 0.2.1 gaol-0.2.1-haiku-no-sandbox.patch
-fetch_crate servo-fonts servo-fonts 0.8.0 servo-fonts-0.8.0-haiku-freetype.patch
-fetch_crate servo-fonts-traits servo-fonts-traits 0.8.0 servo-fonts-traits-0.8.0-haiku-font-id.patch
-fetch_crate servo-script servo-script 0.8.0 servo-script-0.8.0-haiku-platform.patch
-fetch_crate servo-net servo-net 0.8.0 servo-net-0.8.0-no-credentials-in-uri.patch
+fetch_crate servo-fonts servo-fonts 0.9.0 servo-fonts-0.9.0-haiku-freetype.patch
+fetch_crate servo-fonts-traits servo-fonts-traits 0.9.0 servo-fonts-traits-0.9.0-haiku-font-id.patch
+fetch_crate servo-script servo-script 0.9.0 servo-script-0.9.0-haiku-platform.patch
+fetch_crate servo-net servo-net 0.9.0 servo-net-0.9.0-no-credentials-in-uri.patch
 
 # The engine is built from a copy whose [patch] paths point at the trees
 # above (absolute paths, so cargo keeps reusing the SpiderMonkey it built).
@@ -239,6 +248,13 @@ step() {
 
 cd "$STAGE"
 rustc +"$RUST_TOOLCHAIN" --version
+if [ "${R5_SERVO_UPDATE_LOCK:-0}" = 1 ]; then
+	# Only the crates the Cargo.toml change needs move; the rest keep the
+	# versions in git. The result goes back into the repository.
+	step lock cargo +"$RUST_TOOLCHAIN" update --workspace
+	cp "$STAGE/Cargo.lock" "$REPO/engine/Cargo.lock"
+	echo "LOCK_UPDATED $REPO/engine/Cargo.lock (commit it)"
+fi
 # --locked: exactly the Cargo.lock in git; a Cargo.toml change without its
 # lock stops here.
 step fetch cargo +"$RUST_TOOLCHAIN" fetch --locked --target "$TARGET"
@@ -247,9 +263,10 @@ step fetch cargo +"$RUST_TOOLCHAIN" fetch --locked --target "$TARGET"
 # sysroot has libz.so without the header. The header is the one vendored in
 # libz-sys, which cargo fetch has unpacked. freetype-sys's bundled libpng
 # needs it too, and cc-rs does not read CPPFLAGS.
-ZLIB="$(ls -d "$CARGO_HOME"/registry/src/*/libz-sys-1.1.33/src/zlib 2>/dev/null | head -n 1)"
-if [ -z "$ZLIB" ]; then
-	echo "libz-sys 1.1.33 not found under $CARGO_HOME/registry/src" >&2
+LIBZ="$(awk '{ sub(/\r$/, "") } $0 == "name = \"libz-sys\"" { getline; sub(/\r$/, ""); gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
+ZLIB="$(ls -d "$CARGO_HOME"/registry/src/*/libz-sys-"$LIBZ"/src/zlib 2>/dev/null | head -n 1)"
+if [ -z "$LIBZ" ] || [ -z "$ZLIB" ]; then
+	echo "libz-sys ${LIBZ:-?} (Cargo.lock) not found under $CARGO_HOME/registry/src" >&2
 	exit 1
 fi
 export CPPFLAGS="-I$ZLIB"

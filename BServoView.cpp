@@ -41,6 +41,7 @@
 
 static const uint32 kSpinMessage = 'svSp';
 static const uint32 kControlMessage = 'svCt';
+static const uint32 kToolTipMessage = 'svTt';
 static const uint32 kStartMessage = 'svSt';
 
 // A load asked for before the view could start its engine on its window's
@@ -590,7 +591,12 @@ r5_servo_input_message(r5_servo* engine, const BMessage* message, float x,
 			message->FindFloat("be:wheel_delta_y", &dy);
 			// Three lines of the plain font per notch.
 			float notch = ceilf(be_plain_font->Size() * 4.0f);
-			return r5_servo_wheel(engine, where.x, where.y, dx, dy, notch);
+			// The keys held now, unless the message says (Shift turns a
+			// vertical turn sideways).
+			uint32 keys = (uint32)message->GetInt32("modifiers",
+				(int32)modifiers());
+			return r5_servo_wheel_modifiers(engine, where.x, where.y, dx, dy,
+				notch, servo_modifiers(keys));
 		}
 		case B_KEY_DOWN:
 		case B_UNMAPPED_KEY_DOWN:
@@ -1156,6 +1162,15 @@ BServoView::MessageReceived(BMessage* message)
 		}
 		return;
 	}
+	if (message->what == kToolTipMessage) {
+		// The page's title text for the element under the pointer; empty
+		// hides it. Servo has already waited for the pointer to rest.
+		const char* text = message->GetString("text", "");
+		SetToolTip(text);
+		if (text[0] != '\0')
+			ShowToolTip(ToolTip());
+		return;
+	}
 	if (message->what == kControlMessage && fEngine != NULL) {
 		int32 kind = 0;
 		const char* text = "";
@@ -1317,6 +1332,14 @@ BServoView::_OnEvent(const r5_servo_event* event)
 				fListener.SendMessage(&message);
 			}
 			break;
+		case R5_EV_TOOLTIP:
+		{
+			// Shown from the message loop, not from inside Servo's pump.
+			BMessage tip(kToolTipMessage);
+			tip.AddString("text", event->text != NULL ? event->text : "");
+			BMessenger(this).SendMessage(&tip);
+			break;
+		}
 		case R5_EV_PROTOCOL:
 			_Report(AOMI_PROTOCOL, NULL, event->text, 0, 0, 0, 0);
 			break;
