@@ -197,7 +197,8 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/src" "$STAGE/.cargo"
 # Cargo.lock too: the build uses the versions recorded in git (source offer).
 cp "$REPO/engine/Cargo.toml" "$REPO/engine/Cargo.lock" "$REPO/engine/build.rs" "$STAGE/"
-cp "$REPO/engine/src/lib.rs" "$STAGE/src/"
+# Every source file of the engine (lib.rs, blocker.rs, ...).
+cp -r "$REPO/engine/src/." "$STAGE/src/"
 python3 - "$STAGE/Cargo.toml" "$WORK" <<'PY'
 import pathlib, sys
 path, work = sys.argv[1:]
