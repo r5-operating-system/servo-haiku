@@ -186,6 +186,9 @@ fetch_crate servo-fonts servo-fonts 0.9.0 servo-fonts-0.9.0-haiku-freetype.patch
 fetch_crate servo-fonts-traits servo-fonts-traits 0.9.0 servo-fonts-traits-0.9.0-haiku-font-id.patch
 fetch_crate servo-script servo-script 0.9.0 servo-script-0.9.0-haiku-platform.patch
 fetch_crate servo-net servo-net 0.9.0 servo-net-0.9.0-no-credentials-in-uri.patch
+fetch_crate servo-layout servo-layout 0.9.0 servo-layout-0.9.0-css-mask-image.patch
+fetch_crate webrender webrender 0.70.1 webrender-0.70.1-image-mask-alpha.patch
+fetch_crate stylo_static_prefs stylo_static_prefs 0.25.0 stylo_static_prefs-0.25.0-masking-on.patch
 
 # The engine is built from a copy whose [patch] paths point at the trees
 # above (absolute paths, so cargo keeps reusing the SpiderMonkey it built).
@@ -200,7 +203,8 @@ import pathlib, sys
 path, work = sys.argv[1:]
 text = pathlib.Path(path).read_text()
 for name in ("mozjs-sys", "surfman", "ipc-channel", "servo-fonts", "servo-fonts-traits",
-             "gaol", "servo-script", "servo-net"):
+             "gaol", "servo-script", "servo-net", "servo-layout", "webrender",
+             "stylo_static_prefs"):
     text = text.replace(f'".vendor/{name}"', f'"{work}/{name}"')
 if ".vendor/" in text:
     raise SystemExit("Cargo.toml has a .vendor path this script does not know")
