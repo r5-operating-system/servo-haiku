@@ -442,14 +442,26 @@ mod tests {
         );
         // Kept: only "/price$12.html", whose '$' is part of the pattern.
         assert_eq!(blocker.rules, 1);
-        let blocker = Blocker::parse("||ads.org^$script,\n");
-        assert_eq!(blocker.rules, 1);
-        assert!(blocker.blocks("https://ads.org/a.js", 8, "ads.org", TYPE_SCRIPT, None));
-        assert!(!blocker.blocks("https://ads.org/a.png", 8, "ads.org", TYPE_IMAGE, None));
+        assert!(blocker.block.by_word.contains_key("price"));
         assert!(!blocker.blocks("https://ads.net/a.js", 8, "ads.net", TYPE_SCRIPT, Some(true)));
         assert!(!blocker.blocks("https://cdn.org/x.js", 8, "cdn.org", TYPE_SCRIPT, None));
         assert!(blocker.blocks("https://shop.com/price$12.html", 8, "shop.com", TYPE_OTHER, None));
+        assert!(!blocker.blocks("https://shop.com/price12.html", 8, "shop.com", TYPE_OTHER, None));
         assert!(!blocker.blocks("https://case.com/Ad", 8, "case.com", TYPE_OTHER, None));
+
+        // Other separator bytes taken literally in a pattern.
+        let literal = Blocker::parse("/ad=banner&\n/x/(promo)\n/~track,\n");
+        assert_eq!(literal.rules, 3);
+        assert!(literal.blocks("https://a.com/ad=banner&b=1", 8, "a.com", TYPE_OTHER, None));
+        assert!(!literal.blocks("https://a.com/ad=bannerx", 8, "a.com", TYPE_OTHER, None));
+        assert!(literal.blocks("https://a.com/x/(promo)/1", 8, "a.com", TYPE_OTHER, None));
+        assert!(literal.blocks("https://a.com/~track,1", 8, "a.com", TYPE_OTHER, None));
+
+        // An empty option is ignored.
+        let empty_option = Blocker::parse("||ads.org^$script,\n");
+        assert_eq!(empty_option.rules, 1);
+        assert!(empty_option.blocks("https://ads.org/a.js", 8, "ads.org", TYPE_SCRIPT, None));
+        assert!(!empty_option.blocks("https://ads.org/a.png", 8, "ads.org", TYPE_IMAGE, None));
     }
 
     #[test]
