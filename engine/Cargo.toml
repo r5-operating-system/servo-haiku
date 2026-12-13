@@ -36,3 +36,6 @@ servo-fonts-traits = { path = ".vendor/servo-fonts-traits" }
 gaol = { path = ".vendor/gaol" }
 servo-script = { path = ".vendor/servo-script" }
 servo-net = { path = ".vendor/servo-net" }
+servo-layout = { path = ".vendor/servo-layout" }
+webrender = { path = ".vendor/webrender" }
+stylo_static_prefs = { path = ".vendor/stylo_static_prefs" }
