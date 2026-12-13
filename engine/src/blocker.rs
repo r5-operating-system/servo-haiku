@@ -209,15 +209,27 @@ fn rule_word(text: &str, start: bool, end: bool) -> Option<String> {
     best.map(|(from, to)| text[from..to].to_ascii_lowercase())
 }
 
+// Whether text after a '$' is an option list, as Adblock Plus reads it:
+// options separated by commas, each "name" or "~name" (letters, digits, '-'
+// and '_'), optionally followed by "=value" (anything but a comma).
+fn is_option_list(text: &str) -> bool {
+    !text.is_empty()
+        && text.split(',').all(|option| {
+            let option = option.trim();
+            let name = option.split('=').next().unwrap_or("");
+            let name = name.strip_prefix('~').unwrap_or(name);
+            // An empty option ("$script,") is ignored, as in Adblock Plus.
+            option.is_empty()
+                || (!name.is_empty()
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+        })
+}
+
 fn add_rule(set: &mut RuleSet, line: &str) -> bool {
+    // The last '$' starts the options when an option list follows it, as in
+    // Adblock Plus; otherwise the '$' is part of the address pattern.
     let (pattern, options) = match line.rfind('$') {
-        Some(at) if at + 1 < line.len()
-            && line[at + 1..]
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b',' | b'~' | b'-' | b'_')) =>
-        {
-            (&line[..at], Some(&line[at + 1..]))
-        }
+        Some(at) if is_option_list(&line[at + 1..]) => (&line[..at], Some(&line[at + 1..])),
         _ => (line, None),
     };
     let mut third_party = None;
@@ -226,10 +238,21 @@ fn add_rule(set: &mut RuleSet, line: &str) -> bool {
     if let Some(options) = options {
         for option in options.split(',') {
             let option = option.trim().to_ascii_lowercase();
+            if option.is_empty() {
+                continue;
+            }
+            // An option with a value (domain=, redirect=, csp=, rewrite=,
+            // removeparam=, ...) is not understood: the rule is left out.
+            if option.contains('=') {
+                return false;
+            }
             match option.as_str() {
                 "third-party" | "3p" => third_party = Some(true),
                 "~third-party" | "~3p" | "first-party" | "1p" => third_party = Some(false),
-                "match-case" | "important" => {}
+                "important" => {}
+                // Addresses are compared without case; a rule that needs
+                // the case would apply wider than written.
+                "match-case" => return false,
                 _ => {
                     if let Some(name) = option.strip_prefix('~') {
                         match type_bit(name) {
@@ -307,8 +330,9 @@ impl Blocker {
                 continue;
             }
             // Element hiding and scriptlets: not network rules.
-            if line.contains("##") || line.contains("#@#") || line.contains("#?#")
-                || line.contains("#$#") || line.contains("#%#")
+            if ["##", "#?#", "#$#", "#%#", "#@#", "#@?#", "#@$#", "#@%#"]
+                .iter()
+                .any(|marker| line.contains(marker))
             {
                 continue;
             }
@@ -409,6 +433,23 @@ mod tests {
         // domain= is not understood: the rule is skipped.
         assert!(!blocker.blocks("https://x.com/a", 8, "x.com", ANY, Some(true)));
         assert_eq!(blocker.rules, 4);
+    }
+
+    #[test]
+    fn options_with_values_are_left_out() {
+        let blocker = Blocker::parse(
+            "||ads.net^$script,domain=a.com|~b.com\n||cdn.org/x.js$script,redirect=noop.js\n/price$12.html\n||case.com/Ad$match-case\nexample.com#@#.ad\nexample.com#@?#.ad\n",
+        );
+        // Kept: only "/price$12.html", whose '$' is part of the pattern.
+        assert_eq!(blocker.rules, 1);
+        let blocker = Blocker::parse("||ads.org^$script,\n");
+        assert_eq!(blocker.rules, 1);
+        assert!(blocker.blocks("https://ads.org/a.js", 8, "ads.org", TYPE_SCRIPT, None));
+        assert!(!blocker.blocks("https://ads.org/a.png", 8, "ads.org", TYPE_IMAGE, None));
+        assert!(!blocker.blocks("https://ads.net/a.js", 8, "ads.net", TYPE_SCRIPT, Some(true)));
+        assert!(!blocker.blocks("https://cdn.org/x.js", 8, "cdn.org", TYPE_SCRIPT, None));
+        assert!(blocker.blocks("https://shop.com/price$12.html", 8, "shop.com", TYPE_OTHER, None));
+        assert!(!blocker.blocks("https://case.com/Ad", 8, "case.com", TYPE_OTHER, None));
     }
 
     #[test]
