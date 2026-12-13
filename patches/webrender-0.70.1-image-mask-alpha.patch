@@ -1,0 +1,15 @@
+diff -ru a/res/ps_quad_textured.glsl b/res/ps_quad_textured.glsl
+--- a/res/ps_quad_textured.glsl	2026-12-13 04:40:59.827026800 +0100
++++ b/res/ps_quad_textured.glsl	2026-12-13 04:43:15.471724100 +0100
+@@ -41,6 +41,11 @@
+ vec4 pattern_fragment(vec4 color) {
+     if (v_flags_mode == SHADER_MODE_TEXTURE) {
+         vec4 texel = fs_sample_color0();
++        // R5: an image mask (CSS mask-image) is a color image whose coverage
++        // is its alpha channel; ps_quad writes a mask from the red channel.
++        if (v_flags_is_mask != 0) {
++            texel = texel.aaaa;
++        }
+         color *= texel;
+     }
+ 
