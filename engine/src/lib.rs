@@ -1614,8 +1614,9 @@ fn shared_servo() -> Option<Rc<servo::Servo>> {
         preferences.dom_navigator_protocol_handlers_enabled = true;
         // The rest of what servoshell 0.9.0 turns on (EXPERIMENTAL_PREFS in
         // its prefs.rs); the owner chose on 13 Dec 2026 to follow it.
-        // WebGPU stays without effect: the engine is built without Servo's
-        // `webgpu` feature, so its interfaces do not exist.
+        // WebGPU, WebGL2 and crypto.subtle stay without effect: the engine
+        // is built without Servo's `webgpu`, `webgl` and `subtlecrypto`
+        // features, so their interfaces do not exist (r5os#5347, #5348).
         preferences.dom_async_clipboard_enabled = true;
         preferences.dom_entries_api_enabled = true;
         preferences.dom_exec_command_enabled = true;
