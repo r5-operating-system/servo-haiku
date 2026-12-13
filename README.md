@@ -8,9 +8,9 @@ This is the Servo port of [R5 Operating System](https://github.com/r5-operating-
 
 | Path | What |
 |---|---|
-| `patches/` | The changes Servo 0.8.0 and its crates need on Haiku, against the pinned crates.io versions. `patches/WHY` has one line per patch. |
+| `patches/` | The changes Servo 0.9.0 and its crates need on Haiku, against the pinned crates.io versions. `patches/WHY` has one line per patch. |
 | `haiku-patches/` | The change to Haiku's `runtime_loader` and `libroot` that SpiderMonkey needs: initial-exec thread-local storage, and the fixes for the races it exposed. `haiku-patches/WHY` says what it does. |
-| `engine/` | The Rust side: Servo 0.8.0 as a static library with a small C interface (`r5_servo_abi.h`). `Cargo.lock` pins every crate. |
+| `engine/` | The Rust side: Servo 0.9.0 as a static library with a small C interface (`r5_servo_abi.h`). `Cargo.lock` pins every crate. |
 | `BServoView.h`, `BServoView.cpp` | A `BView` that shows a Servo page, drawn through EGL/Zink. |
 | `r5-servo-test.cpp` | A small test window. |
 | `scripts/build-r5servo.sh` | Builds `libr5servo.so` (Rust staticlib plus the view, linked with Haiku's g++) and `r5-servo-test`. |
@@ -43,7 +43,7 @@ Experimental. Tested on R5 in QEMU on x86_64 (Zink on Lavapipe): pages load, HTT
 ## Licences
 
 - R5's own code here (`BServoView`, `r5_servo_abi.h`, `engine/src`, the scripts) is **MIT** (`LICENSE`, the same text as `LICENSES/MIT.txt`).
-- Each file in `patches/` changes a third-party project and is under that project's licence: Servo and `mozjs_sys` are MPL-2.0 (`LICENSES/MPL-2.0.txt`); surfman, ipc-channel and gaol are MIT/Apache-2.0 (surfman also offers MPL-2.0).
+- Each file in `patches/` changes a third-party project and is under that project's licence: Servo (with Stylo and WebRender) and `mozjs_sys` are MPL-2.0 (`LICENSES/MPL-2.0.txt`); surfman, ipc-channel and gaol are MIT/Apache-2.0 (surfman also offers MPL-2.0).
 - `haiku-patches/` changes Haiku's MIT code; the R5 parts are MIT and marked with SPDX snippet tags.
 - A built `libr5servo.so` contains Servo, SpiderMonkey and about 640 crates under MPL-2.0 and permissive licences, no GPL or LGPL. The package lists each with its licence and copyright files; the texts are in `LICENSES/`.
 

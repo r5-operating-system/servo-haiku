@@ -1,0 +1,109 @@
+--- a/dom/navigator/navigatorinfo.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/dom/navigator/navigatorinfo.rs	2026-11-25 23:12:48.393926723 +0100
+@@ -52,6 +52,12 @@
+ }
+ 
+ #[expect(non_snake_case)]
++#[cfg(target_os = "haiku")]
++pub(crate) fn Platform() -> DOMString {
++    DOMString::from_static("Haiku")
++}
++
++#[expect(non_snake_case)]
+ #[cfg(target_os = "macos")]
+ pub(crate) fn Platform() -> DOMString {
+     DOMString::from_static("Mac")
+diff -ru a/dom/html/document_metadata/htmlstyleelement.rs b/dom/html/document_metadata/htmlstyleelement.rs
+--- a/dom/html/document_metadata/htmlstyleelement.rs	2026-12-13 06:40:00.200906800 +0100
++++ b/dom/html/document_metadata/htmlstyleelement.rs	2026-12-13 06:40:40.493406100 +0100
+@@ -28,6 +28,7 @@
+ use crate::dom::csp::{CspReporting, InlineCheckType};
+ use crate::dom::css::cssstylesheet::CSSStyleSheet;
+ use crate::dom::css::stylesheet::StyleSheet as DOMStyleSheet;
++use crate::dom::css::stylesheetlist::StyleSheetListOwner;
+ use crate::dom::css::stylesheetcontentscache::{
+     StylesheetContentsCache, StylesheetContentsCacheKey,
+ };
+@@ -313,8 +314,15 @@
+     fn remove_stylesheet(&self, no_gc: &NoGC) {
+         self.clean_stylesheet_ownership(no_gc);
+         if let Some(s) = self.stylesheet.safe_borrow_mut(no_gc).take() {
+-            self.stylesheet_list_owner()
+-                .remove_stylesheet(StylesheetSource::Element(Dom::from_ref(self.upcast())), &s);
++            let owner = self.stylesheet_list_owner();
++            owner.remove_stylesheet(StylesheetSource::Element(Dom::from_ref(self.upcast())), &s);
++            // R5: the same for a removed sheet: tell layout that the shadow
++            // root's sheets changed (a document sheet goes to layout itself).
++            if let StyleSheetListOwner::ShadowRoot(ref shadow_root) = owner &&
++                shadow_root.upcast::<Node>().is_connected()
++            {
++                shadow_root.invalidate_stylesheets(no_gc);
++            }
+             let _ = self
+                 .stylesheetcontents_cache_key
+                 .safe_borrow_mut(no_gc)
+diff -ru a/dom/shadowroot/shadowroot.rs b/dom/shadowroot/shadowroot.rs
+--- a/dom/shadowroot/shadowroot.rs	2026-12-13 06:40:00.074757700 +0100
++++ b/dom/shadowroot/shadowroot.rs	2026-12-13 06:40:40.493406100 +0100
+@@ -214,30 +214,39 @@
+         owner_node: &Element,
+         sheet: Arc<Stylesheet>,
+     ) {
+-        let stylesheets = &mut self.author_styles.borrow_mut().stylesheets;
++        {
++            let stylesheets = &mut self.author_styles.borrow_mut().stylesheets;
+ 
+-        // FIXME(stevennovaryo): This is almost identical with the one in Document::add_stylesheet.
+-        let insertion_point = stylesheets
+-            .iter()
+-            .find(|sheet_in_shadow| {
+-                match &sheet_in_shadow.owner {
+-                    StylesheetSource::Element(other_node) => owner_node
+-                        .upcast::<Node>()
+-                        .is_before(no_gc, other_node.upcast()),
+-                    // Non-constructed stylesheet should be ordered before the
+-                    // constructed ones.
+-                    StylesheetSource::Constructed(_) => true,
+-                }
+-            })
+-            .cloned();
++            // FIXME(stevennovaryo): This is almost identical with the one in Document::add_stylesheet.
++            let insertion_point = stylesheets
++                .iter()
++                .find(|sheet_in_shadow| {
++                    match &sheet_in_shadow.owner {
++                        StylesheetSource::Element(other_node) => owner_node
++                            .upcast::<Node>()
++                            .is_before(no_gc, other_node.upcast()),
++                        // Non-constructed stylesheet should be ordered before the
++                        // constructed ones.
++                        StylesheetSource::Constructed(_) => true,
++                    }
++                })
++                .cloned();
+ 
+-        DocumentOrShadowRoot::add_stylesheet(
+-            StylesheetSource::Element(Dom::from_ref(owner_node)),
+-            StylesheetSetRef::Author(stylesheets),
+-            sheet,
+-            insertion_point,
+-            self.document.style_shared_author_lock(),
+-        );
++            DocumentOrShadowRoot::add_stylesheet(
++                StylesheetSource::Element(Dom::from_ref(owner_node)),
++                StylesheetSetRef::Author(stylesheets),
++                sheet,
++                insertion_point,
++                self.document.style_shared_author_lock(),
++            );
++        }
++
++        // R5: layout flushes a shadow root's sheets only when the document says
++        // they changed. Without this, a <style> or <link> added to a shadow root
++        // after its first reflow was never applied (Svelte's consent dialogs).
++        if self.upcast::<Node>().is_connected() {
++            self.invalidate_stylesheets(no_gc);
++        }
+     }
+ 
+     /// Append a constructed stylesheet to the back of shadow root stylesheet set.
