@@ -1612,6 +1612,29 @@ fn shared_servo() -> Option<Rc<servo::Servo>> {
         // navigator.registerProtocolHandler() (experimental in 0.9.0). Every
         // registration asks the person first (request_protocol_handler).
         preferences.dom_navigator_protocol_handlers_enabled = true;
+        // The rest of what servoshell 0.9.0 turns on (EXPERIMENTAL_PREFS in
+        // its prefs.rs); the owner chose on 13 Dec 2026 to follow it.
+        // WebGPU stays without effect: the engine is built without Servo's
+        // `webgpu` feature, so its interfaces do not exist.
+        preferences.dom_async_clipboard_enabled = true;
+        preferences.dom_entries_api_enabled = true;
+        preferences.dom_exec_command_enabled = true;
+        preferences.dom_fontface_enabled = true;
+        preferences.dom_indexeddb_enabled = true;
+        preferences.dom_notification_enabled = true;
+        preferences.dom_offscreen_canvas_enabled = true;
+        preferences.dom_permissions_enabled = true;
+        preferences.dom_sanitizer_enabled = true;
+        preferences.dom_storage_manager_api_enabled = true;
+        preferences.dom_webgl2_enabled = true;
+        preferences.dom_webgpu_enabled = true;
+        preferences.layout_css_aspect_ratio_enabled = true;
+        preferences.layout_css_backdrop_filter_enabled = true;
+        preferences.layout_css_columns_enabled = true;
+        preferences.layout_css_container_queries_enabled = true;
+        preferences.layout_css_ellipse_corners_enabled = true;
+        preferences.layout_css_font_variations_enabled = true;
+        preferences.layout_css_writing_mode_enabled = true;
         let built = Rc::new(
             ServoBuilder::default()
                 .opts(opts)
