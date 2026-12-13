@@ -1,0 +1,351 @@
+diff -ru a/display_list/background.rs b/display_list/background.rs
+--- a/display_list/background.rs	2026-12-13 04:40:58.475455400 +0100
++++ b/display_list/background.rs	2026-12-13 04:43:15.204263700 +0100
+@@ -166,20 +166,13 @@
+     }
+ }
+ 
+-pub(super) fn layout_layer(
+-    fragment_builder: &super::BuilderForBoxFragment,
+-    painter: &BackgroundPainter,
+-    builder: &mut DisplayListBuilder,
+-    state: &TraversalState,
+-    layer_index: usize,
+-    natural_sizes: NaturalSizes,
+-) -> Option<BackgroundLayer> {
+-    let painting_area = painter.painting_area(fragment_builder, builder, layer_index);
+-    let positioning_area = painter.positioning_area(fragment_builder, builder, layer_index);
+-    let common =
+-        painter.common_properties(fragment_builder, builder, state, layer_index, painting_area);
+-
+-    // https://drafts.csswg.org/css-backgrounds/#background-size
++/// The used size of one image tile: <https://drafts.csswg.org/css-backgrounds/#background-size>.
++/// R5: taken out of `layout_layer` so a mask layer (`mask_layer`) uses the same rules.
++fn used_tile_size(
++    size: &Size,
++    positioning_area: units::LayoutRect,
++    natural_sizes: &NaturalSizes,
++) -> units::LayoutSize {
+     enum ContainOrCover {
+         Contain,
+         Cover,
+@@ -204,8 +197,7 @@
+         tile_size
+     };
+ 
+-    let b = painter.style.get_background();
+-    let mut tile_size = match get_cyclic(&b.background_size.0, layer_index) {
++    match size {
+         Size::Contain => size_contain_or_cover(ContainOrCover::Contain),
+         Size::Cover => size_contain_or_cover(ContainOrCover::Cover),
+         Size::ExplicitSize { width, height } => {
+@@ -251,7 +243,28 @@
+                 (None, None) => size_contain_or_cover(ContainOrCover::Contain),
+             }
+         },
+-    };
++    }
++}
++
++pub(super) fn layout_layer(
++    fragment_builder: &super::BuilderForBoxFragment,
++    painter: &BackgroundPainter,
++    builder: &mut DisplayListBuilder,
++    state: &TraversalState,
++    layer_index: usize,
++    natural_sizes: NaturalSizes,
++) -> Option<BackgroundLayer> {
++    let painting_area = painter.painting_area(fragment_builder, builder, layer_index);
++    let positioning_area = painter.positioning_area(fragment_builder, builder, layer_index);
++    let common =
++        painter.common_properties(fragment_builder, builder, state, layer_index, painting_area);
++
++    let b = painter.style.get_background();
++    let mut tile_size = used_tile_size(
++        get_cyclic(&b.background_size.0, layer_index),
++        positioning_area,
++        &natural_sizes,
++    );
+ 
+     if tile_size.width == 0.0 || tile_size.height == 0.0 {
+         return None;
+@@ -379,3 +392,81 @@
+         },
+     }
+ }
++
++/// R5: where one CSS mask layer lies, for `DisplayListBuilder::css_mask_clip_chain`.
++pub(super) struct MaskLayer {
++    /// The one tile of the mask image.
++    pub tile: units::LayoutRect,
++    /// The mask painting area (`mask-clip`). Outside it, and outside the tile,
++    /// nothing of the element is drawn.
++    pub painting_area: units::LayoutRect,
++}
++
++/// R5: the geometry of mask layer `layer_index`
++/// (<https://drafts.fxtf.org/css-masking-1/#the-mask-image>): `mask-origin`,
++/// `mask-clip`, `mask-size`, `mask-position` and `mask-repeat`, with the rules
++/// of the matching background properties. WebRender's image mask covers one
++/// rectangle and does not tile, so `None` when the layer would draw more than
++/// one tile in an axis: the caller then leaves the element unmasked.
++pub(super) fn mask_layer(
++    fragment_builder: &super::BuilderForBoxFragment,
++    style: &ComputedValues,
++    layer_index: usize,
++    natural_sizes: NaturalSizes,
++) -> Option<MaskLayer> {
++    let svg = style.get_svg();
++    let positioning_area = match get_cyclic(&svg.mask_origin.0, layer_index) {
++        Origin::ContentBox => *fragment_builder.content_rect(),
++        Origin::PaddingBox => *fragment_builder.padding_rect(),
++        Origin::BorderBox => fragment_builder.border_rect,
++    };
++    let painting_area = match get_cyclic(&svg.mask_clip.0, layer_index) {
++        Clip::ContentBox => *fragment_builder.content_rect(),
++        Clip::PaddingBox => *fragment_builder.padding_rect(),
++        Clip::BorderBox | Clip::BorderArea | Clip::Text => fragment_builder.border_rect,
++    };
++
++    let mut tile_size = used_tile_size(
++        get_cyclic(&svg.mask_size.0, layer_index),
++        positioning_area,
++        &natural_sizes,
++    );
++    if tile_size.width <= 0.0 || tile_size.height <= 0.0 {
++        return None;
++    }
++
++    let RepeatXY(repeat_x, repeat_y) = *get_cyclic(&svg.mask_repeat.0, layer_index);
++    let result_x = layout_1d(
++        &mut tile_size.width,
++        repeat_x,
++        get_cyclic(&svg.mask_position_x.0, layer_index),
++        painting_area.min.x - positioning_area.min.x,
++        painting_area.size().width,
++        positioning_area.size().width,
++    );
++    let result_y = layout_1d(
++        &mut tile_size.height,
++        repeat_y,
++        get_cyclic(&svg.mask_position_y.0, layer_index),
++        painting_area.min.y - positioning_area.min.y,
++        painting_area.size().height,
++        positioning_area.size().height,
++    );
++
++    // A repeating layer is still one tile when that tile covers the painting
++    // area in that axis (for example `mask-size: 100%`). Allow for rounding.
++    let one_tile = |result: &Layout1DResult, tile: f32| {
++        !result.repeat || result.bounds_size <= tile + 0.01
++    };
++    if !one_tile(&result_x, tile_size.width) || !one_tile(&result_y, tile_size.height) {
++        return None;
++    }
++
++    Some(MaskLayer {
++        tile: units::LayoutRect::from_origin_and_size(
++            positioning_area.min + Vector2D::new(result_x.bounds_origin, result_y.bounds_origin),
++            tile_size,
++        ),
++        painting_area,
++    })
++}
+diff -ru a/display_list/mod.rs b/display_list/mod.rs
+--- a/display_list/mod.rs	2026-12-13 04:40:58.480607000 +0100
++++ b/display_list/mod.rs	2026-12-13 04:43:15.267167500 +0100
+@@ -54,7 +54,7 @@
+ };
+ use wr::units::LayoutVector2D;
+ 
+-use crate::context::{ImageResolver, ResolvedImage};
++use crate::context::{ImageResolver, ResolveImageError, ResolvedImage};
+ use crate::display_list::background::BackgroundPainter;
+ use crate::display_list::conversions::FilterToWebRender;
+ pub(crate) use crate::display_list::conversions::ToWebRender;
+@@ -499,8 +499,11 @@
+         let mix_blend_mode;
+         let mut filters: Vec<_>;
+         let mut stacking_context_flags = StackingContextFlags::empty();
++        // R5: the clip chain with the element's CSS mask, if it has one.
++        let mut mask_clip_chain_id = None;
+         match &stacking_context.fragment {
+             StackingContextFragments::Fragment(fragment) => {
++                mask_clip_chain_id = self.css_mask_clip_chain(stacking_context, fragment);
+                 let style = fragment.style();
+                 let effects = style.get_effects();
+ 
+@@ -521,7 +524,8 @@
+                     effects.backdrop_filter.0.is_empty() &&
+                     effects.opacity == 1.0 &&
+                     effects.mix_blend_mode == ComputedMixBlendMode::Normal &&
+-                    style.get_svg().clip_path == ComputedClipPath::None
++                    style.get_svg().clip_path == ComputedClipPath::None &&
++                    mask_clip_chain_id.is_none()
+                 {
+                     return false;
+                 }
+@@ -561,6 +565,11 @@
+             ClipId::INVALID => None,
+             clip_id => Some(self.clip_chain_id(clip_id)),
+         };
++        // R5: a mask clips the stacking context as a whole. The image mask is
++        // only in the stacking context's clip chain, never in the clip chain of
++        // the items inside: WebRender draws an image mask on a picture, not on
++        // a rectangle or image primitive.
++        let clip_chain_id = mask_clip_chain_id.or(clip_chain_id);
+         let spatial_id = self.spatial_id(stacking_context.scroll_tree_node_id);
+ 
+         self.wr().push_stacking_context(
+@@ -579,6 +588,102 @@
+         true
+     }
+ 
++    /// R5: CSS masking (<https://drafts.fxtf.org/css-masking-1/>) for the
++    /// stacking context of `fragment`: a clip chain, under the stacking
++    /// context's own clip, with the mask painting area and a WebRender image
++    /// mask of the `mask-image`. `None` leaves the element unmasked.
++    ///
++    /// Drawn: one `mask-image` layer (the others `none`) that is a raster or
++    /// SVG image, with `mask-mode` `match-source` or `alpha`, as one tile.
++    /// Left unmasked, as before masking was turned on: several image layers
++    /// (`mask-composite`), gradients, `luminance`, a layer that tiles, and an
++    /// image that cannot load (also `url(#id)` to an SVG `<mask>`, which is not
++    /// supported). While the image is still loading or being rasterized the
++    /// element is hidden, like an image layer that has not arrived; the load
++    /// asks for a new display list.
++    fn css_mask_clip_chain(
++        &mut self,
++        stacking_context: &StackingContext,
++        fragment: &Arc<BoxFragment>,
++    ) -> Option<ClipChainId> {
++        let with_style = fragment.with_style();
++        let style = fragment.style();
++        let svg = style.get_svg();
++
++        let mut layers = svg
++            .mask_image
++            .0
++            .iter()
++            .enumerate()
++            .filter(|(_, image)| !matches!(image, style::values::computed::image::Image::None));
++        let (index, image) = layers.next()?;
++        if layers.next().is_some() {
++            return None;
++        }
++        use style::computed_values::mask_mode::single_value::T as MaskMode;
++        if *background::get_cyclic(&svg.mask_mode.0, index) == MaskMode::Luminance {
++            return None;
++        }
++
++        let parent_clip_chain_id = match stacking_context.clip_id {
++            ClipId::INVALID => None,
++            clip_id => Some(self.clip_chain_id(clip_id)),
++        };
++        let spatial_id = self.spatial_id(stacking_context.scroll_tree_node_id);
++        let hidden = |builder: &mut Self| {
++            let clip = builder.wr().define_clip_rect(spatial_id, LayoutRect::zero());
++            Some(builder.wr().define_clip_chain(parent_clip_chain_id, [clip]))
++        };
++
++        let node = fragment.base.tag.map(|tag| tag.node);
++        let (cached_image, natural_size) = match self.image_resolver.resolve_image(node, image) {
++            Ok(ResolvedImage::Image { image, size, .. }) => (image, size),
++            Err(ResolveImageError::ImagePending) => return hidden(self),
++            _ => return None,
++        };
++        let fragment_builder =
++            BuilderForBoxFragment::new(&with_style, stacking_context.containing_block_origin);
++        let layer = background::mask_layer(
++            &fragment_builder,
++            &style,
++            index,
++            NaturalSizes::from_width_and_height(natural_size.width, natural_size.height),
++        )?;
++
++        let scale = self.device_pixel_ratio.get();
++        let device_size: DeviceIntSize = Size2D::new(
++            (layer.tile.width() * scale).ceil(),
++            (layer.tile.height() * scale).ceil(),
++        )
++        .to_i32();
++        let Some(image_key) =
++            self.image_resolver
++                .image_key_from_cached_image(&cached_image, device_size, node)
++        else {
++            // An SVG that is being rasterized at this size.
++            return hidden(self);
++        };
++
++        let visible = layer
++            .tile
++            .intersection(&layer.painting_area)
++            .unwrap_or_else(LayoutRect::zero);
++        let area_clip = self.wr().define_clip_rect(spatial_id, visible);
++        let mask_clip = self.wr().define_clip_image_mask(
++            spatial_id,
++            wr::ImageMask {
++                image: image_key,
++                rect: layer.tile,
++            },
++            &[],
++            wr::FillRule::Nonzero,
++        );
++        Some(
++            self.wr()
++                .define_clip_chain(parent_clip_chain_id, [area_clip, mask_clip]),
++        )
++    }
++
+     fn common_properties(
+         &self,
+         state: &TraversalState,
+diff -ru a/style_ext.rs b/style_ext.rs
+--- a/style_ext.rs	2026-12-13 04:40:59.049573300 +0100
++++ b/style_ext.rs	2026-12-13 04:43:15.344160500 +0100
+@@ -721,7 +721,7 @@
+         //    used value of the contain property, such as content-visibility:
+         //    hidden.
+         //
+-        // TODO: Support `mask-image`, `mask-border-source`, and `contain`.
++        // TODO: Support `mask-border-source` and `contain`.
+         let effects = self.get_effects();
+         let overflow = self.effective_overflow(fragment_flags);
+         if !matches!(overflow.x, Overflow::Visible | Overflow::Clip) ||
+@@ -730,6 +730,7 @@
+             !effects.filter.0.is_empty() ||
+             !effects.clip.is_auto() ||
+             self.get_svg().clip_path != ClipPath::None ||
++            has_mask_image(self) ||
+             self.get_box().isolation == ComputedIsolation::Isolate ||
+             effects.mix_blend_mode != ComputedMixBlendMode::Normal
+         {
+@@ -885,6 +886,12 @@
+             return true;
+         }
+ 
++        // R5: from <https://drafts.fxtf.org/css-masking-1/#the-mask-image>
++        // > A computed value of other than none results in the creation of a stacking context.
++        if has_mask_image(self) {
++            return true;
++        }
++
+         // From <https://www.w3.org/TR/compositing-1/#isolation>
+         // > For CSS, setting `isolation` to `isolate` will turn the element into a stacking context.
+         // Note `will-change: isolation` is handled above by `STACKING_CONTEXT_UNCONDITIONAL`.
+@@ -1508,3 +1515,15 @@
+         post_translation.then(self).then(&pre_translation)
+     }
+ }
++
++/// R5: whether `mask-image` has a layer other than `none`. Such an element
++/// establishes a stacking context, and the display list masks that stacking
++/// context (`DisplayListBuilder::css_mask_clip_chain`).
++pub(crate) fn has_mask_image(style: &ComputedValues) -> bool {
++    style
++        .get_svg()
++        .mask_image
++        .0
++        .iter()
++        .any(|layer| !matches!(layer, ComputedImageLayer::None))
++}

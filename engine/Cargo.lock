@@ -5325,8 +5325,6 @@ dependencies = [
 [[package]]
 name = "servo-layout"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14cae69b05fe40c703915e9ae7634e44979af661dcfe33df8ae0f82a0c1b04d1"
 dependencies = [
  "accesskit",
  "app_units",
@@ -6653,8 +6651,6 @@ dependencies = [
 [[package]]
 name = "stylo_static_prefs"
 version = "0.25.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1af656aa33c06c184349a32eea4899c21b173960ffc433ec93ede79e8855dcbd"
 dependencies = [
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -7712,8 +7708,6 @@ dependencies = [
 [[package]]
 name = "webrender"
 version = "0.70.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b90e7e9f5be8b8e81a292dc5617bcb06661f5b110891499ff793ca55e364e0ca"
 dependencies = [
  "allocator-api2",
  "bincode",
