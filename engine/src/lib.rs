@@ -620,7 +620,21 @@ impl WebViewDelegate for Bridge {
             Err(_) => false,
         };
         if was_wheel {
-            println!("r5-servo wheel-handled {:p} {result:?}", engine);
+            // InputEventResult is bitflags without Debug: name the flags.
+            let mut flags = Vec::new();
+            if result.contains(servo::InputEventResult::DefaultPrevented) {
+                flags.push("DefaultPrevented");
+            }
+            if result.contains(servo::InputEventResult::Consumed) {
+                flags.push("Consumed");
+            }
+            if result.contains(servo::InputEventResult::DispatchFailed) {
+                flags.push("DispatchFailed");
+            }
+            if flags.is_empty() {
+                flags.push("none");
+            }
+            println!("r5-servo wheel-handled {:p} {}", engine, flags.join("|"));
         }
     }
 
