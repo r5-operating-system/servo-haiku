@@ -340,7 +340,7 @@ const R5_EV_EXTERNAL: i32 = 19;
 const R5_EV_DOWNLOAD: i32 = 20;
 // Since r5servo 0.9.0-1.
 const R5_EV_TOOLTIP: i32 = 21;
-// Since 0.9.0-2. MOVE_TO: the page asks to move its window to (a, b);
+// Since 0.9.0-3. MOVE_TO: the page asks to move its window to (a, b);
 // RESIZE_TO: to make it a by b, both in screen pixels (window.moveTo(),
 // window.resizeTo()).
 const R5_EV_MOVE_TO: i32 = 22;
@@ -2712,7 +2712,7 @@ pub extern "C" fn r5_servo_gl(engine: *mut Engine, buffer: *mut u8, length: i32)
 /// The screen and the window a tab is in, in screen pixels, for
 /// window.screen, screenX and outerWidth: the screen's size, the part of it
 /// windows may use (without the Deskbar), and the window's frame with its
-/// border and tab. Since r5servo 0.9.0-2.
+/// border and tab. Since r5servo 0.9.0-3.
 #[no_mangle]
 pub extern "C" fn r5_servo_set_screen(
     engine: *mut Engine,
@@ -2747,7 +2747,7 @@ pub extern "C" fn r5_servo_set_screen(
 /// EasyPrivacy) one after the other; NULL turns it off. Any thread; the
 /// next load uses them. Returns the number of rules used (element hiding
 /// and rules with options it does not know are left out). Since r5servo
-/// 0.9.0-2.
+/// 0.9.0-3.
 #[no_mangle]
 pub extern "C" fn r5_servo_set_content_filter(rules: *const u8) -> i32 {
     let filter = if rules.is_null() {
@@ -2766,7 +2766,7 @@ pub extern "C" fn r5_servo_set_content_filter(rules: *const u8) -> i32 {
 
 /// Adds one of the person's own scripts, run at the start of every page
 /// loaded afterwards (a user script; the caller checks where it applies).
-/// Call on the engine's thread. Since r5servo 0.9.0-2.
+/// Call on the engine's thread. Since r5servo 0.9.0-3.
 #[no_mangle]
 pub extern "C" fn r5_servo_add_user_script(source: *const u8) -> i32 {
     if source.is_null() {
@@ -2784,7 +2784,7 @@ pub extern "C" fn r5_servo_add_user_script(source: *const u8) -> i32 {
 }
 
 /// Removes every script r5_servo_add_user_script() added; pages loaded
-/// afterwards run none. Call on the engine's thread. Since r5servo 0.9.0-2.
+/// afterwards run none. Call on the engine's thread. Since r5servo 0.9.0-3.
 #[no_mangle]
 pub extern "C" fn r5_servo_clear_user_scripts() {
     let scripts = USER_SCRIPTS.with(|scripts| std::mem::take(&mut *scripts.borrow_mut()));
