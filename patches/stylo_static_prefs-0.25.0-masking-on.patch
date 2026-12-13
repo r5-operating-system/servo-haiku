@@ -1,0 +1,12 @@
+diff -ru a/preferences.toml b/preferences.toml
+--- a/preferences.toml	2026-12-13 04:41:01.410875400 +0100
++++ b/preferences.toml	2026-12-13 04:43:15.410766100 +0100
+@@ -47,7 +47,7 @@
+ "layout.css.line-clamp.enabled" = false
+ "layout.css.margin-rules.enabled" = false
+ "layout.css.marker.restricted" = true
+-"layout.css.masking.enabled" = false
++"layout.css.masking.enabled" = true
+ "layout.css.math-properties.enabled" = false
+ "layout.css.motion-path-url.enabled" = false
+ "layout.css.motion-path.enabled" = false

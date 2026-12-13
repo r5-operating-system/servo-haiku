@@ -38,7 +38,15 @@ enum {
 	// (by its ending); text is the address without a sign-in, for display.
 	R5_EV_CONSOLE			= 18,
 	R5_EV_EXTERNAL			= 19,
-	R5_EV_DOWNLOAD			= 20
+	R5_EV_DOWNLOAD			= 20,
+	// Since 0.9.0-1. TOOLTIP: text is the title of the element the pointer
+	// rests on, to show as a tooltip; an empty text hides it again.
+	R5_EV_TOOLTIP			= 21,
+	// Since 0.9.0-3. MOVE_TO: the page asks to move its window to (a, b);
+	// RESIZE_TO: to make it a wide and b high (window.moveTo(),
+	// window.resizeTo()). Both in screen pixels, the window's frame.
+	R5_EV_MOVE_TO			= 22,
+	R5_EV_RESIZE_TO			= 23
 };
 
 
@@ -230,6 +238,44 @@ status_t	r5_servo_set_scale(r5_servo* engine, float scale);
 // R5_EV_DIALOG kind 4 (since 0.8.0-7): "leave this page?" for a page with a
 // beforeunload handler. Answer it with r5_servo_control_answer(): accept
 // leaves, 0 stays.
+
+// Since 0.9.0-1. The version of a part of the engine this library was built
+// with, as text: R5_SERVO_PART_SERVO, _SPIDERMONKEY or _WEBRENDER, cut to fit
+// the buffer. Another part or a buffer under 2 bytes gives a value below 0.
+enum {
+	R5_SERVO_PART_SERVO			= 0,
+	R5_SERVO_PART_SPIDERMONKEY	= 1,
+	R5_SERVO_PART_WEBRENDER		= 2
+};
+status_t	r5_servo_engine_version(int32 part, char* buffer, int32 length);
+
+// Since 0.9.0-1. r5_servo_wheel() with the keys held (R5_SERVO_MOD_*): with
+// Shift alone a vertical turn scrolls sideways. r5_servo_input_message()
+// uses it.
+status_t	r5_servo_wheel_modifiers(r5_servo* engine, float x, float y,
+	float dx, float dy, float pixels_per_notch, uint32 modifiers);
+// R5_EV_DIALOG kind 10 (since 0.9.0-3): the page asks to open addresses of
+// the kind in text ("web+..." or a safelisted one such as "mailto") with the
+// address in url, where %s stands for the address to open; b is 1 to add,
+// 0 to remove. Answer with r5_servo_control_answer(): accept is yes. The
+// caller keeps the list and opens such an address itself (R5_EV_EXTERNAL).
+// Since 0.9.0-3. The screen and the window of a tab, in screen pixels, for
+// window.screen, screenX and outerWidth: the screen's size, the part
+// windows may use, and the window's frame with its border and tab.
+status_t	r5_servo_set_screen(r5_servo* engine, int32 screen_width,
+	int32 screen_height, int32 usable_width, int32 usable_height,
+	int32 window_x, int32 window_y, int32 window_width,
+	int32 window_height);
+// Since 0.9.0-3. The content blocker: lists in the Adblock Plus syntax
+// (EasyList, EasyPrivacy) one after the other; NULL turns it off. Any
+// thread. Returns the number of rules used; element hiding and rules with
+// options it does not know are left out. A page itself is never blocked.
+int32		r5_servo_set_content_filter(const char* rules);
+// Since 0.9.0-3. One of the person's own scripts, run at the start of every
+// page loaded afterwards; the caller decides where it applies. Clear removes
+// them all. On the engine's thread.
+status_t	r5_servo_add_user_script(const char* source);
+void		r5_servo_clear_user_scripts(void);
 }
 
 
