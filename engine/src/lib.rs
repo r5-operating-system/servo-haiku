@@ -4,13 +4,15 @@
 // Servo itself is MPL-2.0. This file is the R5 wrapper.
 // Event numbers match distro/servo/r5_servo_abi.h.
 
+mod blocker;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock, RwLock};
 
 use servo::{
     AuthenticationRequest, CreateNewWebViewRequest, Cursor, DeviceIntPoint, DeviceIntRect,
@@ -338,6 +340,11 @@ const R5_EV_EXTERNAL: i32 = 19;
 const R5_EV_DOWNLOAD: i32 = 20;
 // Since r5servo 0.9.0-1.
 const R5_EV_TOOLTIP: i32 = 21;
+// Since 0.9.0-2. MOVE_TO: the page asks to move its window to (a, b);
+// RESIZE_TO: to make it a by b, both in screen pixels (window.moveTo(),
+// window.resizeTo()).
+const R5_EV_MOVE_TO: i32 = 22;
+const R5_EV_RESIZE_TO: i32 = 23;
 
 const OK: i32 = 0;
 const NO_INIT: i32 = -1;
@@ -454,6 +461,9 @@ enum Pending {
     Menu(servo::ContextMenu),
     // "Leave this page?" (beforeunload). Dropping it lets the page go.
     Unload(AllowOrDenyRequest),
+    // A page asks to open addresses of a kind (navigator.
+    // registerProtocolHandler()). Dropping it says no.
+    Protocol(AllowOrDenyRequest),
 }
 
 struct Engine {
@@ -466,6 +476,9 @@ struct Engine {
     callback_ctx: std::cell::Cell<*mut std::ffi::c_void>,
     // The page's tooltip that is shown (R5_EV_TOOLTIP), so its end is known.
     tooltip: std::cell::Cell<Option<servo::EmbedderControlId>>,
+    // The screen and window for window.screen and window.outerWidth
+    // (r5_servo_set_screen()); None until Aomi sets it.
+    screen: std::cell::Cell<Option<servo::ScreenGeometry>>,
 }
 
 struct Bridge {
@@ -827,6 +840,58 @@ impl WebViewDelegate for Bridge {
         emit(engine, event);
     }
 
+    fn request_protocol_handler(
+        &self,
+        _webview: WebView,
+        registration: servo::protocol_handler::ProtocolHandlerRegistration,
+        request: AllowOrDenyRequest,
+    ) {
+        // A page asks to open addresses of one kind (text, "web+..." or a
+        // safelisted one such as "mailto"); url is its address with %s for
+        // the address to open. b: 1 register, 0 unregister. The answer is
+        // r5_servo_control_answer() (accept: yes). Aomi keeps the list.
+        let engine = engine_ptr(self);
+        if engine.is_null() {
+            return;
+        }
+        let mut event = Ev::new(R5_EV_DIALOG);
+        event.a = 10;
+        event.b = match registration.register_or_unregister {
+            servo::RegisterOrUnregister::Register => 1,
+            servo::RegisterOrUnregister::Unregister => 0,
+        };
+        event.text = registration.scheme.clone();
+        event.url = shown_url(&registration.url);
+        event.current = set_pending(engine, Pending::Protocol(request));
+        emit(engine, event);
+    }
+
+    fn request_move_to(&self, _webview: WebView, point: DeviceIntPoint) {
+        let mut event = Ev::new(R5_EV_MOVE_TO);
+        event.a = point.x;
+        event.b = point.y;
+        emit(engine_ptr(self), event);
+    }
+
+    fn request_resize_to(&self, _webview: WebView, size: DeviceIntSize) {
+        let mut event = Ev::new(R5_EV_RESIZE_TO);
+        event.a = size.width;
+        event.b = size.height;
+        emit(engine_ptr(self), event);
+    }
+
+    fn screen_geometry(&self, _webview: WebView) -> Option<servo::ScreenGeometry> {
+        let engine = engine_ptr(self);
+        if engine.is_null() {
+            return None;
+        }
+        unsafe { (*engine).screen.get() }
+    }
+
+    fn load_web_resource(&self, _webview: WebView, load: servo::WebResourceLoad) {
+        filter_load(load);
+    }
+
     fn request_navigation(&self, _webview: WebView, request: NavigationRequest) {
         // Servo asks before every navigation a page starts. An address
         // that is not for a web page goes to the program that handles it
@@ -1137,7 +1202,7 @@ pub extern "C" fn r5_servo_control_answer(
                 None => menu.dismiss(),
             }
         }
-        Pending::Unload(request) => {
+        Pending::Unload(request) | Pending::Protocol(request) => {
             if accept != 0 {
                 request.allow();
             } else {
@@ -1434,19 +1499,82 @@ impl servo::ServoDelegate for R5ServoDelegate {
     fn show_console_message(&self, level: ConsoleLogLevel, message: String) {
         console_to_stderr(level, &message);
     }
+
+    fn load_web_resource(&self, load: servo::WebResourceLoad) {
+        filter_load(load);
+    }
 }
 
-// One user content manager per process (one Servo), with the stand-ins.
-fn user_content(servo_engine: &servo::Servo) -> Rc<servo::UserContentManager> {
-    thread_local! {
-        static CONTENT: RefCell<Option<Rc<servo::UserContentManager>>> = const { RefCell::new(None) };
+// The content blocker's rules (r5_servo_set_content_filter()); None: off.
+// Read from Servo's threads, so behind a lock and shared.
+static CONTENT_FILTER: RwLock<Option<Arc<blocker::Blocker>>> = RwLock::new(None);
+
+// Blocks a load the content blocker's rules name. The page itself (the main
+// frame) is never blocked; a load whose page is not known is only checked
+// against rules for both sides.
+fn filter_load(load: servo::WebResourceLoad) {
+    let filter = match CONTENT_FILTER.read() {
+        Ok(slot) => slot.clone(),
+        Err(_) => None,
+    };
+    let Some(filter) = filter else {
+        return;
+    };
+    let request = load.request();
+    if request.is_for_main_frame {
+        return;
     }
+    let url = request.url.as_url();
+    let Some(host) = url.host_str() else {
+        return;
+    };
+    let host_at = url[..url::Position::BeforeHost].len();
+    let third_party = request.referrer_url.as_ref().and_then(|referrer| {
+        referrer.as_url().host_str().map(|from| site_of(from) != site_of(host))
+    });
+    let kind = blocker::type_of_destination(&format!("{:?}", request.destination));
+    if filter.blocks(url.as_str(), host_at, host, kind, third_party) {
+        let response = servo::WebResourceResponse::new(url.clone());
+        load.intercept(response).cancel();
+    }
+}
+
+// The site of a host: its registrable domain ("example.co.uk"), or the host
+// itself (an address, "localhost").
+fn site_of(host: &str) -> String {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let mut rest = host.as_str();
+    loop {
+        if servo::is_reg_domain(rest) {
+            return rest.to_string();
+        }
+        match rest.find('.') {
+            Some(dot) => rest = &rest[dot + 1..],
+            None => return host,
+        }
+    }
+}
+
+thread_local! {
+    static CONTENT: RefCell<Option<Rc<servo::UserContentManager>>> = const { RefCell::new(None) };
+    // The person's own scripts (r5_servo_add_user_script()).
+    static USER_SCRIPTS: RefCell<Vec<Rc<servo::UserScript>>> = const { RefCell::new(Vec::new()) };
+}
+
+// One user content manager per process (one Servo), with the stand-ins and
+// the person's own scripts.
+fn user_content(servo_engine: &servo::Servo) -> Rc<servo::UserContentManager> {
     CONTENT.with(|slot| {
         if let Some(existing) = slot.borrow().as_ref() {
             return Rc::clone(existing);
         }
         let manager = Rc::new(servo::UserContentManager::new(servo_engine));
         manager.add_script(Rc::new(servo::UserScript::new(ANIMATE_FALLBACK.to_string(), None)));
+        USER_SCRIPTS.with(|scripts| {
+            for script in scripts.borrow().iter() {
+                manager.add_script(Rc::clone(script));
+            }
+        });
         *slot.borrow_mut() = Some(Rc::clone(&manager));
         manager
     })
@@ -1481,6 +1609,9 @@ fn shared_servo() -> Option<Rc<servo::Servo>> {
         // turns it on). Without it React sites such as nos.nl stop with
         // "IntersectionObserver is not defined".
         preferences.dom_intersection_observer_enabled = true;
+        // navigator.registerProtocolHandler() (experimental in 0.9.0). Every
+        // registration asks the person first (request_protocol_handler).
+        preferences.dom_navigator_protocol_handlers_enabled = true;
         let built = Rc::new(
             ServoBuilder::default()
                 .opts(opts)
@@ -1553,6 +1684,7 @@ fn make_engine(
         callback: std::cell::Cell::new(callback),
         callback_ctx: std::cell::Cell::new(callback_ctx),
         tooltip: std::cell::Cell::new(None),
+        screen: std::cell::Cell::new(None),
     }));
     let id = NEXT_ENGINE_ID.fetch_add(1, Ordering::Relaxed);
     bridge.id.store(id, Ordering::Relaxed);
@@ -2552,4 +2684,92 @@ pub extern "C" fn r5_servo_gl(engine: *mut Engine, buffer: *mut u8, length: i32)
         return NO_INIT;
     };
     write_buf(&inner.gl, buffer, length)
+}
+
+/// The screen and the window a tab is in, in screen pixels, for
+/// window.screen, screenX and outerWidth: the screen's size, the part of it
+/// windows may use (without the Deskbar), and the window's frame with its
+/// border and tab. Since r5servo 0.9.0-2.
+#[no_mangle]
+pub extern "C" fn r5_servo_set_screen(
+    engine: *mut Engine,
+    screen_width: i32,
+    screen_height: i32,
+    usable_width: i32,
+    usable_height: i32,
+    window_x: i32,
+    window_y: i32,
+    window_width: i32,
+    window_height: i32,
+) -> i32 {
+    if screen_width <= 0 || screen_height <= 0 || window_width <= 0 || window_height <= 0 {
+        return BAD_VALUE;
+    }
+    if !alive(engine) {
+        return NO_INIT;
+    }
+    let geometry = servo::ScreenGeometry {
+        size: DeviceIntSize::new(screen_width, screen_height),
+        available_size: DeviceIntSize::new(usable_width.max(1), usable_height.max(1)),
+        window_rect: DeviceIntRect::from_origin_and_size(
+            DeviceIntPoint::new(window_x, window_y),
+            DeviceIntSize::new(window_width, window_height),
+        ),
+    };
+    unsafe { (*engine).screen.set(Some(geometry)) };
+    OK
+}
+
+/// The content blocker's rules, lists in the Adblock Plus syntax (EasyList,
+/// EasyPrivacy) one after the other; NULL turns it off. Any thread; the
+/// next load uses them. Returns the number of rules used (element hiding
+/// and rules with options it does not know are left out). Since r5servo
+/// 0.9.0-2.
+#[no_mangle]
+pub extern "C" fn r5_servo_set_content_filter(rules: *const u8) -> i32 {
+    let filter = if rules.is_null() {
+        None
+    } else {
+        let text = unsafe { std::ffi::CStr::from_ptr(rules as *const std::ffi::c_char) };
+        Some(Arc::new(blocker::Blocker::parse(&text.to_string_lossy())))
+    };
+    let count = filter.as_ref().map_or(0, |filter| filter.rules as i32);
+    match CONTENT_FILTER.write() {
+        Ok(mut slot) => *slot = filter,
+        Err(_) => return NO_INIT,
+    }
+    count
+}
+
+/// Adds one of the person's own scripts, run at the start of every page
+/// loaded afterwards (a user script; the caller checks where it applies).
+/// Call on the engine's thread. Since r5servo 0.9.0-2.
+#[no_mangle]
+pub extern "C" fn r5_servo_add_user_script(source: *const u8) -> i32 {
+    if source.is_null() {
+        return BAD_VALUE;
+    }
+    let text = unsafe { std::ffi::CStr::from_ptr(source as *const std::ffi::c_char) };
+    let script = Rc::new(servo::UserScript::new(text.to_string_lossy().into_owned(), None));
+    USER_SCRIPTS.with(|scripts| scripts.borrow_mut().push(Rc::clone(&script)));
+    CONTENT.with(|slot| {
+        if let Some(manager) = slot.borrow().as_ref() {
+            manager.add_script(script);
+        }
+    });
+    OK
+}
+
+/// Removes every script r5_servo_add_user_script() added; pages loaded
+/// afterwards run none. Call on the engine's thread. Since r5servo 0.9.0-2.
+#[no_mangle]
+pub extern "C" fn r5_servo_clear_user_scripts() {
+    let scripts = USER_SCRIPTS.with(|scripts| std::mem::take(&mut *scripts.borrow_mut()));
+    CONTENT.with(|slot| {
+        if let Some(manager) = slot.borrow().as_ref() {
+            for script in scripts {
+                manager.remove_script(script);
+            }
+        }
+    });
 }
