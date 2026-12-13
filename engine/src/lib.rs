@@ -809,6 +809,7 @@ impl WebViewDelegate for Bridge {
             _ => 0,
         };
         let short: String = message.chars().take(2000).collect();
+        console_to_stderr(level, &short);
         event.text = shown_text(&short);
         emit(engine_ptr(self), event);
     }
@@ -1410,6 +1411,31 @@ const ANIMATE_FALLBACK: &str = r#"(function () {
   if (typeof document !== "undefined" && !document.getAnimations) document.getAnimations = function () { return []; };
 })();"#;
 
+// A page's console line on stderr, so it is in the program's log: Servo
+// reports an uncaught script error as "Error at <file>:<line>:<column>
+// <message>" at level Error. Cut at 2000 characters; an address loses a
+// sign-in.
+fn console_to_stderr(level: ConsoleLogLevel, message: &str) {
+    let name = match level {
+        ConsoleLogLevel::Error => "error",
+        ConsoleLogLevel::Warn => "warn",
+        ConsoleLogLevel::Info => "info",
+        _ => "log",
+    };
+    let short: String = message.chars().take(2000).collect();
+    eprintln!("[console {}] {}", name, shown_text(&short));
+}
+
+// Engine-wide reports: console lines that belong to no WebView (a worker
+// whose page is gone, for example) go to stderr like the others.
+struct R5ServoDelegate;
+
+impl servo::ServoDelegate for R5ServoDelegate {
+    fn show_console_message(&self, level: ConsoleLogLevel, message: String) {
+        console_to_stderr(level, &message);
+    }
+}
+
 // One user content manager per process (one Servo), with the stand-ins.
 fn user_content(servo_engine: &servo::Servo) -> Rc<servo::UserContentManager> {
     thread_local! {
@@ -1451,6 +1477,10 @@ fn shared_servo() -> Option<Rc<servo::Servo>> {
         let mut preferences = Preferences::default();
         preferences.network_http_proxy_uri = String::new();
         preferences.network_https_proxy_uri = String::new();
+        // IntersectionObserver is off in Servo 0.9.0 (experimental; servoshell
+        // turns it on). Without it React sites such as nos.nl stop with
+        // "IntersectionObserver is not defined".
+        preferences.dom_intersection_observer_enabled = true;
         let built = Rc::new(
             ServoBuilder::default()
                 .opts(opts)
@@ -1458,6 +1488,7 @@ fn shared_servo() -> Option<Rc<servo::Servo>> {
                 .event_loop_waker(Box::new(waker))
                 .build(),
         );
+        built.set_delegate(Rc::new(R5ServoDelegate));
         *slot.borrow_mut() = Some(Rc::clone(&built));
         built
     }))
