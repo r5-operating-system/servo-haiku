@@ -47,7 +47,7 @@ Do not add `libr5servo.so` to an image list, What's new, or `distro/BUILD`. Do n
 | `distro/servo/BServoView.h`, `BServoView.cpp` | The view. Round 1 swaps the base class to Aomi's `BWebContentView` and deletes the copied message codes. |
 | `distro/servo/r5_servo_abi.h` | Private C ABI. Not an Aomi header. |
 | `distro/servo/r5-servo-test.cpp` | One window. `R5_SERVO_PROOF=1` loads a red `data:` document, then `https://http2.pro/api/v1`. |
-| `distro/servo/engine/` | Rust staticlib `r5servo`. `Cargo.toml`, `Cargo.lock`, `src/lib.rs`, `build.rs`. |
+| `distro/servo/engine/` | Rust staticlib `r5servo`. `Cargo.toml`, `Cargo.lock`, `src/` (`lib.rs`, `blocker.rs`), `build.rs`. |
 | `scripts/build-r5servo.sh` | Rebuild. |
 | `scripts/run-r5servo-qemu.sh` | Private QEMU boot. |
 | `distro/rest/src/system/runtime_loader/elf_tls.cpp` | `get_tls_address()` returns the static initial-exec image. Servo needs it. The proof image was not rebuilt with this change. |
