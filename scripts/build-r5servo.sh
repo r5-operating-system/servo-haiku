@@ -13,6 +13,8 @@
 #                      so setting HAIKU instead is enough.
 #   LIBCLANG_PATH      a directory with libclang.so for bindgen (LLVM 21.1.8 is
 #                      the tested one). Default: $WORK/llvm/lib if it exists.
+#                      Its clang/<version>/include (stddef.h and the other
+#                      compiler headers) is passed as -resource-dir.
 # Optional:
 #   WORK               build directory (default: build/ in this repository):
 #                      patched crates, cargo's target (~16G) and r5servo-out/.
@@ -115,9 +117,21 @@ export R5_SERVO_VIEW="$REPO"
 gccver="$("$CXX" -dumpversion)"
 headers="$SYSROOT/boot/system/develop/headers"
 args="$WORK/bindgen-clang-args.txt.new"
+resource_dir=""
+for dir in "$LIBCLANG_PATH"/clang/*; do
+	if [ -f "$dir/include/stddef.h" ]; then
+		resource_dir="$dir"
+	fi
+done
 {
 	echo -nostdinc++
 	echo --target=$TARGET
+	# Ubuntu's libclang 21.1.8 does not find its own headers (stddef.h)
+	# next to the libclang.so it was loaded from, so name them here.
+	if [ -n "$resource_dir" ]; then
+		echo -resource-dir
+		echo "$resource_dir"
+	fi
 	for dir in \
 		"$CROSS/$TARGET/include/c++/$gccver" \
 		"$CROSS/$TARGET/include/c++/$gccver/$TARGET" \

@@ -345,6 +345,11 @@ const R5_EV_TOOLTIP: i32 = 21;
 // window.resizeTo()).
 const R5_EV_MOVE_TO: i32 = 22;
 const R5_EV_RESIZE_TO: i32 = 23;
+// Since 0.9.0-5. SCROLL: the page's scroll position and sizes changed. text is
+// "x y width height view_width view_height" in CSS pixels (scrollX, scrollY,
+// the scrolling element's scrollWidth and scrollHeight, innerWidth,
+// innerHeight); an empty text means there is nothing to scroll.
+const R5_EV_SCROLL: i32 = 24;
 
 const OK: i32 = 0;
 const NO_INIT: i32 = -1;
@@ -428,6 +433,13 @@ struct Notes {
     last_ink: usize,
     // Buttons held down, so a release reports the right one.
     buttons: u32,
+    // The last R5_EV_SCROLL text, when its query was sent (one at a time),
+    // and when to read it again after a frame (see query_scroll()).
+    scroll: String,
+    scroll_asked: Option<std::time::Instant>,
+    scroll_due: Option<std::time::Instant>,
+    // Diagnostics: wheel events not yet handled by the page.
+    wheel_ids: Vec<servo::InputEventId>,
 }
 
 struct Inner {
@@ -583,6 +595,49 @@ fn flush(engine: *mut Engine) {
 }
 
 impl WebViewDelegate for Bridge {
+    fn notify_input_event_handled(
+        &self,
+        _webview: WebView,
+        id: servo::InputEventId,
+        result: servo::InputEventResult,
+    ) {
+        // Diagnostics: what the page did with a wheel event. Servo scrolls
+        // after this unless the page prevented it (servo-paint
+        // webview_renderer.rs, notify_input_event_handled).
+        if !debug_log() {
+            return;
+        }
+        let engine = engine_ptr(self);
+        if !alive(engine) {
+            return;
+        }
+        let was_wheel = match unsafe { (*engine).notes.lock() } {
+            Ok(mut notes) => {
+                let before = notes.wheel_ids.len();
+                notes.wheel_ids.retain(|item| *item != id);
+                before != notes.wheel_ids.len()
+            }
+            Err(_) => false,
+        };
+        if was_wheel {
+            // InputEventResult is bitflags without Debug: name the flags.
+            let mut flags = Vec::new();
+            if result.contains(servo::InputEventResult::DefaultPrevented) {
+                flags.push("DefaultPrevented");
+            }
+            if result.contains(servo::InputEventResult::Consumed) {
+                flags.push("Consumed");
+            }
+            if result.contains(servo::InputEventResult::DispatchFailed) {
+                flags.push("DispatchFailed");
+            }
+            if flags.is_empty() {
+                flags.push("none");
+            }
+            println!("r5-servo wheel-handled {:p} {}", engine, flags.join("|"));
+        }
+    }
+
     fn notify_new_frame_ready(&self, _webview: WebView) {
         let engine = engine_ptr(self);
         if alive(engine) {
@@ -1704,6 +1759,10 @@ fn make_engine(
             last_frame_url: String::new(),
             last_ink: usize::MAX,
             buttons: 0,
+            scroll: String::new(),
+            scroll_asked: None,
+            scroll_due: None,
+            wheel_ids: Vec::new(),
         }),
         callback: std::cell::Cell::new(callback),
         callback_ctx: std::cell::Cell::new(callback_ctx),
@@ -1856,10 +1915,22 @@ pub extern "C" fn r5_servo_pump() -> i32 {
         let engine = raw as *mut Engine;
         flush(engine);
         if alive(engine) {
-            if let Ok(notes) = unsafe { (*engine).notes.lock() } {
+            let mut scroll_due = false;
+            if let Ok(mut notes) = unsafe { (*engine).notes.lock() } {
                 if notes.frame_ready {
                     ready += 1;
                 }
+                if notes
+                    .scroll_due
+                    .is_some_and(|due| std::time::Instant::now() >= due)
+                {
+                    notes.scroll_due = None;
+                    scroll_due = true;
+                }
+            }
+            // The second read of the scroll position after a frame.
+            if scroll_due {
+                query_scroll(engine);
             }
         }
     }
@@ -1982,10 +2053,34 @@ fn wheel(
         z: 0.0,
         mode: WheelMode::DeltaPixel,
     };
-    send_input(
-        engine,
-        InputEvent::Wheel(WheelEvent::new(delta, webview_point(x, y), modifiers)),
-    )
+    let event = InputEvent::Wheel(WheelEvent::new(delta, webview_point(x, y), modifiers));
+    if !debug_log() {
+        return send_input(engine, event);
+    }
+    // Diagnostics (R5_SERVO_DEBUG): the wheel event and, later, what the page
+    // did with it (notify_input_event_handled).
+    if !alive(engine) {
+        return NO_INIT;
+    }
+    let id = match unsafe { (*engine).inner.try_borrow() } {
+        Ok(inner) => inner.webview.as_ref().map(|wv| wv.notify_input_event(event)),
+        Err(_) => None,
+    };
+    let Some(id) = id else {
+        return NO_INIT;
+    };
+    println!(
+        "r5-servo wheel {:p} at {x},{y} delta {},{}",
+        engine, delta.x, delta.y
+    );
+    if let Ok(mut notes) = unsafe { (*engine).notes.lock() } {
+        // Only the last few: an event the page never answers is not kept.
+        if notes.wheel_ids.len() >= 16 {
+            notes.wheel_ids.remove(0);
+        }
+        notes.wheel_ids.push(id);
+    }
+    OK
 }
 
 // Matches R5_SERVO_KEY_* in r5_servo_abi.h.
@@ -2570,8 +2665,122 @@ fn paint_engine(engine: *mut Engine) -> bool {
             painted = true;
         }
     }
+    if painted {
+        // A new frame may show the page scrolled: read the position now, and
+        // once more shortly after, because the page learns a scroll done by
+        // the painter a moment later than the frame shows it.
+        query_scroll(engine);
+        if let Ok(mut notes) = unsafe { (*engine).notes.lock() } {
+            notes.scroll_due =
+                Some(std::time::Instant::now() + std::time::Duration::from_millis(200));
+        }
+    }
     flush(engine);
     painted
+}
+
+// Servo 0.9 draws no scrollbars (servo-layout flow/mod.rs: "we don't have a
+// scrollbar yet"; servo-script window.rs: "Servo does not yet support
+// scrollbars"; servo/servo#41341), so the program draws them from
+// R5_EV_SCROLL. This asks the page for its scroll position and sizes; the
+// answer becomes R5_EV_SCROLL when it differs from the last one.
+const SCROLL_QUERY: &str = "(function () { \
+var e = document.scrollingElement || document.documentElement; \
+if (!e) return ''; \
+return [window.scrollX, window.scrollY, e.scrollWidth, e.scrollHeight, \
+window.innerWidth, window.innerHeight].map(Math.round).join(' '); })()";
+
+fn engine_id(engine: *mut Engine) -> Option<u64> {
+    ENGINES.with(|list| {
+        list.borrow()
+            .iter()
+            .find(|(ptr, _)| *ptr == engine as usize)
+            .map(|(_, id)| *id)
+    })
+}
+
+fn query_scroll(engine: *mut Engine) {
+    let Some(id) = engine_id(engine) else {
+        return;
+    };
+    let engine_ref = unsafe { &*engine };
+    let now = std::time::Instant::now();
+    match engine_ref.notes.lock() {
+        Ok(mut notes) => {
+            // One query at a time; one that got no answer (the page went
+            // away) is given up after a second.
+            if notes
+                .scroll_asked
+                .is_some_and(|asked| now.duration_since(asked).as_millis() < 1000)
+            {
+                return;
+            }
+            notes.scroll_asked = Some(now);
+        }
+        Err(_) => return,
+    }
+    let Ok(inner) = engine_ref.inner.try_borrow() else {
+        if let Ok(mut notes) = engine_ref.notes.lock() {
+            notes.scroll_asked = None;
+        }
+        return;
+    };
+    let Some(wv) = inner.webview.as_ref() else {
+        return;
+    };
+    wv.evaluate_javascript(SCROLL_QUERY, move |result| {
+        if !alive_id(engine, id) {
+            return;
+        }
+        let engine_ref = unsafe { &*engine };
+        let text = match result {
+            Ok(servo::JSValue::String(text)) => text,
+            _ => String::new(),
+        };
+        let changed = match engine_ref.notes.lock() {
+            Ok(mut notes) => {
+                notes.scroll_asked = None;
+                if notes.scroll != text {
+                    notes.scroll = text.clone();
+                    true
+                } else {
+                    false
+                }
+            }
+            Err(_) => false,
+        };
+        if changed {
+            if debug_log() {
+                println!("r5-servo scroll {:p} {text}", engine);
+            }
+            let mut event = Ev::new(R5_EV_SCROLL);
+            event.text = text;
+            emit(engine, event);
+        }
+    });
+}
+
+/// Scrolls the page to (x, y) in CSS pixels, as window.scrollTo() does: the
+/// program's scrollbar moved. Since r5servo 0.9.0-5.
+#[no_mangle]
+pub extern "C" fn r5_servo_scroll_to(engine: *mut Engine, x: f32, y: f32) -> i32 {
+    if !alive(engine) {
+        return NO_INIT;
+    }
+    if !x.is_finite() || !y.is_finite() {
+        return BAD_VALUE;
+    }
+    let Ok(inner) = (unsafe { (*engine).inner.try_borrow() }) else {
+        return NO_INIT;
+    };
+    let Some(wv) = inner.webview.as_ref() else {
+        return NO_INIT;
+    };
+    wv.evaluate_javascript(
+        format!("window.scrollTo({}, {})", x.max(0.0).round(), y.max(0.0).round()),
+        |_| {},
+    );
+    OK
 }
 
 

@@ -587,8 +587,22 @@ r5_servo_input_message(r5_servo* engine, const BMessage* message, float x,
 		{
 			float dx = 0;
 			float dy = 0;
-			message->FindFloat("be:wheel_delta_x", &dx);
-			message->FindFloat("be:wheel_delta_y", &dy);
+			// A touchpad (R5's input_server) also sends what it moved between
+			// whole steps, in be:wheel_precise_delta_*, while be:wheel_delta_*
+			// stays 0 until a whole step is reached. The precise values add
+			// up to the same steps, so use them alone: the page then moves
+			// with the fingers instead of in jumps of three lines.
+			if (message->FindFloat("be:wheel_precise_delta_x", &dx) != B_OK
+				|| message->FindFloat("be:wheel_precise_delta_y", &dy) != B_OK) {
+				dx = 0;
+				dy = 0;
+				message->FindFloat("be:wheel_delta_x", &dx);
+				message->FindFloat("be:wheel_delta_y", &dy);
+			}
+			// Nothing moved (the touchpad's "began" or "ended"): no wheel
+			// event for the page.
+			if (dx == 0 && dy == 0)
+				return B_OK;
 			// Three lines of the plain font per notch.
 			float notch = ceilf(be_plain_font->Size() * 4.0f);
 			// The keys held now, unless the message says (Shift turns a
