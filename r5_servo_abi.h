@@ -46,7 +46,13 @@ enum {
 	// RESIZE_TO: to make it a wide and b high (window.moveTo(),
 	// window.resizeTo()). Both in screen pixels, the window's frame.
 	R5_EV_MOVE_TO			= 22,
-	R5_EV_RESIZE_TO			= 23
+	R5_EV_RESIZE_TO			= 23,
+	// Since 0.9.0-5. SCROLL: the page's scroll position and sizes changed.
+	// text is "x y width height view_width view_height" in CSS pixels
+	// (scrollX, scrollY, scrollWidth and scrollHeight of the scrolling
+	// element, innerWidth, innerHeight); empty means nothing to scroll.
+	// Servo draws no scrollbars; the program draws them from this event.
+	R5_EV_SCROLL			= 24
 };
 
 
@@ -276,6 +282,10 @@ int32		r5_servo_set_content_filter(const char* rules);
 // them all. On the engine's thread.
 status_t	r5_servo_add_user_script(const char* source);
 void		r5_servo_clear_user_scripts(void);
+
+// Since 0.9.0-5. Scrolls the page to (x, y) in CSS pixels, as
+// window.scrollTo() does: the program's scrollbar was moved.
+status_t	r5_servo_scroll_to(r5_servo* engine, float x, float y);
 }
 
 
