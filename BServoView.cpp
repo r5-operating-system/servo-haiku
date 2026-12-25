@@ -39,6 +39,13 @@
 #include <string.h>
 
 
+#ifndef B_PINCH_CHANGED
+	// R5's Input.h: two fingers on a touch screen or a touchpad. Haiku does
+	// not send it.
+#	define B_PINCH_CHANGED	'_PNC'
+#endif
+
+
 static const uint32 kSpinMessage = 'svSp';
 static const uint32 kControlMessage = 'svCt';
 static const uint32 kToolTipMessage = 'svTt';
@@ -587,6 +594,21 @@ r5_servo_input_message(r5_servo* engine, const BMessage* message, float x,
 		{
 			float dx = 0;
 			float dy = 0;
+			// Three lines of the plain font per notch.
+			float notch = ceilf(be_plain_font->Size() * 4.0f);
+			// The keys held now, unless the message says (Shift turns a
+			// vertical turn sideways).
+			uint32 keys = (uint32)message->GetInt32("modifiers",
+				(int32)modifiers());
+			// A finger on a touch screen says how far it moved: the page stays
+			// under it, whatever the font.
+			if (message->FindFloat("be:wheel_pixel_delta_x", &dx) == B_OK
+				&& message->FindFloat("be:wheel_pixel_delta_y", &dy) == B_OK) {
+				if (dx == 0 && dy == 0)
+					return B_OK;
+				return r5_servo_wheel_modifiers(engine, where.x, where.y, dx,
+					dy, 1, servo_modifiers(keys));
+			}
 			// A touchpad (R5's input_server) also sends what it moved between
 			// whole steps, in be:wheel_precise_delta_*, while be:wheel_delta_*
 			// stays 0 until a whole step is reached. The precise values add
@@ -603,15 +625,13 @@ r5_servo_input_message(r5_servo* engine, const BMessage* message, float x,
 			// event for the page.
 			if (dx == 0 && dy == 0)
 				return B_OK;
-			// Three lines of the plain font per notch.
-			float notch = ceilf(be_plain_font->Size() * 4.0f);
-			// The keys held now, unless the message says (Shift turns a
-			// vertical turn sideways).
-			uint32 keys = (uint32)message->GetInt32("modifiers",
-				(int32)modifiers());
 			return r5_servo_wheel_modifiers(engine, where.x, where.y, dx, dy,
 				notch, servo_modifiers(keys));
 		}
+		case B_PINCH_CHANGED:
+			return r5_servo_pinch(engine,
+				message->GetInt32("be:pinch_phase", 0),
+				message->GetFloat("be:pinch_scale", 0), where.x, where.y);
 		case B_KEY_DOWN:
 		case B_UNMAPPED_KEY_DOWN:
 		case B_KEY_UP:
