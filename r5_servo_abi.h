@@ -286,6 +286,14 @@ void		r5_servo_clear_user_scripts(void);
 // Since 0.9.0-5. Scrolls the page to (x, y) in CSS pixels, as
 // window.scrollTo() does: the program's scrollbar was moved.
 status_t	r5_servo_scroll_to(r5_servo* engine, float x, float y);
+
+// Since 0.9.0-6. Two fingers move apart or together: the page is enlarged
+// around (x, y), in the pixels of the frame, without a new layout. phase is 1
+// when they begin, 2 while they move and 3 when one is lifted (R5's
+// input_wheel_phase); scale is how far apart they are, 1 when they began.
+// r5_servo_input_message() calls it for R5's B_PINCH_CHANGED.
+status_t	r5_servo_pinch(r5_servo* engine, int32 phase, float scale, float x,
+	float y);
 }
 
 
