@@ -491,6 +491,9 @@ struct Engine {
     // The screen and window for window.screen and window.outerWidth
     // (r5_servo_set_screen()); None until Aomi sets it.
     screen: std::cell::Cell<Option<servo::ScreenGeometry>>,
+    // How far the page was pinched open when the two fingers came down
+    // (r5_servo_pinch()).
+    pinch_start: std::cell::Cell<f32>,
 }
 
 struct Bridge {
@@ -1768,6 +1771,7 @@ fn make_engine(
         callback_ctx: std::cell::Cell::new(callback_ctx),
         tooltip: std::cell::Cell::new(None),
         screen: std::cell::Cell::new(None),
+        pinch_start: std::cell::Cell::new(1.0),
     }));
     let id = NEXT_ENGINE_ID.fetch_add(1, Ordering::Relaxed);
     bridge.id.store(id, Ordering::Relaxed);
@@ -2278,6 +2282,43 @@ pub extern "C" fn r5_servo_zoom(engine: *mut Engine, factor: f32, text_only: i32
             wv.set_page_zoom(factor);
         }
     }
+    OK
+}
+
+/// Two fingers move apart or together: the page is enlarged around (x, y),
+/// without a new layout. phase is 1 (began), 2 (changed) or 3 (ended), scale
+/// how far apart they are, 1 when they began. Since r5servo 0.9.0-6.
+#[no_mangle]
+pub extern "C" fn r5_servo_pinch(
+    engine: *mut Engine,
+    phase: i32,
+    scale: f32,
+    x: f32,
+    y: f32,
+) -> i32 {
+    if !(1..=3).contains(&phase) || !scale.is_finite() || scale <= 0.0 {
+        return BAD_VALUE;
+    }
+    if !alive(engine) {
+        return NO_INIT;
+    }
+    let Ok(inner) = (unsafe { (*engine).inner.try_borrow() }) else {
+        return NO_INIT;
+    };
+    let Some(wv) = inner.webview.as_ref() else {
+        return NO_INIT;
+    };
+    // Servo multiplies the zoom of the last frame, and of several calls for
+    // one frame only the last counts (servo-paint webview_renderer.rs,
+    // process_pending_scroll_and_pinch_zoom_events()). So each call asks for
+    // the whole way from there. Servo keeps it within 1 and 10.
+    let now = wv.pinch_zoom();
+    let pinch_start = unsafe { &(*engine).pinch_start };
+    if phase == 1 {
+        pinch_start.set(now);
+    }
+    let wanted = (pinch_start.get() * scale).clamp(1.0, 10.0);
+    wv.adjust_pinch_zoom(wanted / now, DevicePoint::new(x, y));
     OK
 }
 
