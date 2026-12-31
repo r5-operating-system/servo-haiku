@@ -2,8 +2,8 @@
 # Boot r5-servo-test on a private copy of the proof image.
 # Does not stop another QEMU and does not call scripts/run-qemu-r5.sh.
 set -eu
-SERVO_SRC="${SERVO_SRC:-/home/nickr/r5os/servo-build}"
-HAIKU="${HAIKU:-/home/nickr/r5os/haiku}"
+SERVO_SRC="${SERVO_SRC:-$HOME/r5os/servo-build}"
+HAIKU="${HAIKU:-$HOME/r5os/haiku}"
 BFS="$HAIKU/generated.x86_64/objects/linux/x86_64/release/tools/bfs_shell/bfs_shell"
 SRC_IMG="${SRC_IMG:-$SERVO_SRC/servo.image}"
 IMG="$SERVO_SRC/r5servo-proof.image"

@@ -3,7 +3,7 @@
 
 # Building libr5servo
 
-> These are R5's own notes, copied from `distro/servo/BUILD.md` in the R5 repository as of merge `0c0f50181c`. Paths such as `distro/servo/` and `/home/nickr/r5os/` name R5's tree and R5's build machine; in this repository `distro/servo/` is the top directory. To build outside R5, read [BUILDING.md](BUILDING.md).
+> These are R5's own notes, copied from `distro/servo/BUILD.md` in the R5 repository as of merge `0c0f50181c`. Paths such as `distro/servo/` and `~/r5os/` name R5's tree and R5's build machine; in this repository `distro/servo/` is the top directory. To build outside R5, read [BUILDING.md](BUILDING.md).
 
 This is the instruction for the next agent. Do not ask where the trees are. Do not invent a second build.
 
@@ -11,12 +11,12 @@ This is the instruction for the next agent. Do not ask where the trees are. Do n
 
 ## For the next agent
 
-Work on branch `servo-proof` in the worktree `C:\Users\nickr\Projects\R5OS-servo-proof` (WSL: `/mnt/c/Users/nickr/Projects/R5OS-servo-proof`). Leave `C:\Users\nickr\Projects\R5OS` alone. That checkout is dirty and is not this branch.
+Work on branch `servo-proof` in the worktree `C:\<projects>\R5OS-servo-proof` (WSL: `/mnt/c/<projects>/R5OS-servo-proof`). Leave `C:\<projects>\R5OS` alone. That checkout is dirty and is not this branch.
 
 From WSL, not from PowerShell (`&&` is rejected there):
 
 ```sh
-cd /mnt/c/Users/nickr/Projects/R5OS-servo-proof
+cd /mnt/c/<projects>/R5OS-servo-proof
 sed -i 's/\r$//' scripts/build-r5servo.sh scripts/run-r5servo-qemu.sh
 scripts/build-r5servo.sh
 ```
@@ -26,8 +26,8 @@ The script downloads a missing third-party tree from the pinned crates.io tarbal
 After a successful `BUILD_OK`, strip before copying onto an image. An unstripped library is about 634M; stripped it is about 144M.
 
 ```sh
-/home/nickr/r5os/haiku/generated.x86_64/cross-tools-x86_64/bin/x86_64-unknown-haiku-strip \
-  --strip-unneeded /home/nickr/r5os/servo-build/r5servo-out/libr5servo.so
+~/r5os/haiku/generated.x86_64/cross-tools-x86_64/bin/x86_64-unknown-haiku-strip \
+  --strip-unneeded ~/r5os/servo-build/r5servo-out/libr5servo.so
 ```
 
 Boot, on a private copy of the proof image. This does not call `scripts/run-qemu-r5.sh` and it does not stop another session's QEMU. It refuses only when a guest named `r5-servo-proof` is already running.
@@ -54,7 +54,7 @@ Do not add `libr5servo.so` to an image list, What's new, or `distro/BUILD`. Do n
 
 ## What stays on this machine
 
-`SERVO_SRC` defaults to `/home/nickr/r5os/servo-build`. None of this is in git.
+`SERVO_SRC` defaults to `~/r5os/servo-build`. None of this is in git.
 
 | Path | What it is |
 |---|---|
@@ -70,7 +70,7 @@ Do not add `libr5servo.so` to an image list, What's new, or `distro/BUILD`. Do n
 | `r5servo-proof.image` | Private copy made by the QEMU script. |
 | `r5servo-qemu.log`, `r5servo-serial.log` | Boot log and serial log. The guest log on the image is `/boot/home/r5-servo.log`. |
 
-The Haiku tree used only for the cross compiler is `/home/nickr/r5os/haiku`. The compiler is `generated.x86_64/cross-tools-x86_64/bin/x86_64-unknown-haiku-g++` (and `gcc`, `ar`, `strip`). `bfs_shell` is `generated.x86_64/objects/linux/x86_64/release/tools/bfs_shell/bfs_shell`.
+The Haiku tree used only for the cross compiler is `~/r5os/haiku`. The compiler is `generated.x86_64/cross-tools-x86_64/bin/x86_64-unknown-haiku-g++` (and `gcc`, `ar`, `strip`). `bfs_shell` is `generated.x86_64/objects/linux/x86_64/release/tools/bfs_shell/bfs_shell`.
 
 Rebuilding Rust or SpiderMonkey from nothing, only when those trees are gone: `SERVO_SRC/build-hello.sh`, then `build-mozjs.sh`, then `build-servo.sh`, then `scripts/build-r5servo.sh`. A normal change of `lib.rs` or `BServoView.cpp` does not need that.
 
@@ -151,7 +151,7 @@ A new version: bump `VERSION` in `pack-r5servo.py`, build, pack, put the new has
 | `libr5servo.so` before `strip --strip-unneeded` | 634M |
 | `libr5servo.so` after strip | 144M |
 
-A from-scratch SpiderMonkey rebuild was not run for these numbers. Do not start one if `mozjs-sys` is still at `/home/nickr/r5os/servo-build/mozjs-sys`.
+A from-scratch SpiderMonkey rebuild was not run for these numbers. Do not start one if `mozjs-sys` is still at `~/r5os/servo-build/mozjs-sys`.
 
 ## What already works
 
