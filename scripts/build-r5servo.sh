@@ -236,6 +236,9 @@ target = "$TARGET"
 
 [target.$TARGET]
 linker = "$STAGE/cc.sh"
+# Rust and C++ write the path of a source file into the library, for messages.
+# This leaves out the home folder of the computer that builds it.
+rustflags = ["--remap-path-prefix=$HOME/="]
 
 [env]
 CC_x86_64_unknown_haiku = "$GCC"
@@ -289,7 +292,8 @@ if [ -z "$LIBZ" ] || [ -z "$ZLIB" ]; then
 	exit 1
 fi
 export CPPFLAGS="-I$ZLIB"
-export CFLAGS_x86_64_unknown_haiku="-I$ZLIB"
+export CFLAGS_x86_64_unknown_haiku="-I$ZLIB -ffile-prefix-map=$HOME/="
+export CXXFLAGS_x86_64_unknown_haiku="-ffile-prefix-map=$HOME/="
 
 step cargo cargo +"$RUST_TOOLCHAIN" build --locked -Zbuild-std=std,panic_unwind,panic_abort \
 	--release --target "$TARGET" -j "$JOBS"
@@ -297,7 +301,7 @@ LIBA="$CARGO_TARGET_DIR/$TARGET/release/libr5servo.a"
 # The shared library is Haiku g++ around the Rust staticlib (a Rust cdylib
 # hides the C++ symbols). Two copies of lz4 need --allow-multiple-definition.
 # Mesa's libGL is opened at run time.
-step shared "$CXX" -shared -fPIC -O2 -o "$OUT/libr5servo.so" \
+step shared "$CXX" -ffile-prefix-map="$HOME/=" -shared -fPIC -O2 -o "$OUT/libr5servo.so" \
 	"$REPO/BServoView.cpp" -I"$REPO" \
 	-Wl,-soname,libr5servo.so \
 	-Wl,--allow-multiple-definition \
